@@ -92,12 +92,12 @@ def function(name, text=LOGIC):
 if BASH:
     variables = "\n".join(re.findall(
         r"^(?:TUNNEL_(?:LOCAL_HTTPS|LOCAL_HTTP|LOCAL_API|LOCAL_SPOTIFY|LOCAL_BLIZZARD"
-        r"|REVERSE_TRANSPORTS|DIRECT_TRANSPORTS|L3_TRANSPORTS))=.*$", LOGIC, re.M))
+        r"|REVERSE_TRANSPORTS|DIRECT_TRANSPORTS|L3_TRANSPORTS|L3_REMOVED_TRANSPORTS))=.*$", LOGIC, re.M))
     harness = os.path.join(tmp, "h.sh")
     with open(harness, "w", newline="\n", encoding="utf-8") as fh:
         fh.write('set -u\nB=""; N=""\ninfo() { :; }\nwarn() { :; }\ndie() { echo "DIE $*"; exit 1; }\n')
         fh.write(variables + "\n")
-        for n in ("l3_block", "tunnel_transport_ok", "tunnel_preset_ok", "tunnel_tuning",
+        for n in ("l3_block", "tunnel_transport_ok", "tunnel_transport_known", "tunnel_preset_ok", "tunnel_tuning",
                   "tunnel_port_problem", "parse_tunnel_spec",
                   "tunnel_token", "tunnel_pair_token", "tunnel_toml", "ask_tunnel"):
             fh.write(function(n) + "\n")
@@ -125,9 +125,14 @@ if BASH:
              "3\n2\n2\n8477\n")
     check("  asked for as direct, the second choice, xdi among its carriers", got == "l3 xdi 8477", got)
     menu = sh("ask_tunnel", "3\n2\n\n\n")
-    check("  its five carriers, and only those",
-          all(re.search(r"\) %s " % t, menu) for t in ("pck", "xdi", "sni", "quic", "udp"))
-          and not re.search(r"\) (stealth|wss|kcp|tcp) ", menu), menu[-400:])
+    check("  its three carriers, and only those - BackPack 2 has no udp or quic here",
+          all(re.search(r"\) %s " % t, menu) for t in ("pck", "xdi", "sni"))
+          and not re.search(r"\) (stealth|wss|kcp|tcp|udp|quic) ", menu), menu[-400:])
+    check("  a pairing token or setting that still names one is understood, to be explained, not refused",
+          all(sh('parse_tunnel_spec bp-%s-8477-l && echo "$TUNNEL_DIRECTION $TUNNEL_TRANSPORT"' % t)
+              == "l3 " + t for t in ("udp", "quic"))
+          and "1" in sh('tunnel_transport_ok l3 udp || echo 1')
+          and "1" in sh('tunnel_transport_known l3 kcp || echo 1'))
     env = ('TUNNEL_DIRECTION=l3; TUNNEL_TRANSPORT=xdi; TUNNEL_PORT=8477; RELAY_IP=%s; EXIT_IP=%s; '
            % (RELAY, EXIT))
     relay_end = sh(env + 'ROLE=relay; tunnel_toml %s' % SECRET)
@@ -272,8 +277,9 @@ check("offered for the main exit and the nodes alike",
       "<option value='l3'%s>" in admin_src and "if to == exit_address() else" not in admin_src
       and 'if direction == "l3":\n        return "nodes?m=!' not in admin_src)
 check("what each direction can carry is said when something else is picked",
-      set(admin.TRANSPORT_LIMIT) == set(admin.TUNNEL_TRANSPORTS) == {"reverse", "direct", "l3"}
-      and admin.TUNNEL_TRANSPORTS["l3"] == sync.TUNNEL_TRANSPORTS["l3"]
+      set(admin.TRANSPORT_LIMIT) | {"l3"} == set(admin.TUNNEL_TRANSPORTS) == {"reverse", "direct", "l3"}
+      and all(admin.transport_limit(d) for d in admin.TUNNEL_TRANSPORTS)
+      and admin.TUNNEL_TRANSPORTS["l3"] == sync.TUNNEL_TRANSPORTS["l3"] == ("xdi", "pck", "sni")
       and "sni" in admin.TRANSPORT_WORDS)
 
 shutil.rmtree(tmp, ignore_errors=True)

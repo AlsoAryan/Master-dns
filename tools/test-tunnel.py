@@ -58,9 +58,9 @@ def function(name):
 tmp = tempfile.mkdtemp()
 variables = "\n".join(re.findall(
     r"^(?:BACKPACK_\w+|TUNNEL_(?:DIR|NFT|LOCAL_HTTPS|LOCAL_HTTP|LOCAL_API|LOCAL_SPOTIFY|LOCAL_BLIZZARD"
-    r"|REVERSE_TRANSPORTS|DIRECT_TRANSPORTS|L3_TRANSPORTS))=.*$",
+    r"|REVERSE_TRANSPORTS|DIRECT_TRANSPORTS|L3_TRANSPORTS|L3_REMOVED_TRANSPORTS))=.*$",
     LOGIC, re.M))
-names = ["tunnel_transport_ok", "tunnel_preset_ok", "tunnel_tuning", "tunnel_port_problem",
+names = ["tunnel_transport_ok", "tunnel_transport_known", "tunnel_preset_ok", "tunnel_tuning", "tunnel_port_problem",
          "parse_tunnel_spec",
          "tunnel_token", "tunnel_pair_token", "tunnel_toml", "ask_tunnel"]
 bodies = [function(n) for n in names]

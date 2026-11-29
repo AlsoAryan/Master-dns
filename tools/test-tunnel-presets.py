@@ -156,9 +156,9 @@ if BASH:
     def sh(code):
         tmp = tempfile.mkdtemp()
         h = os.path.join(tmp, "h.sh")
-        names = ("tunnel_transport_ok", "tunnel_preset_ok", "tunnel_port_problem",
+        names = ("tunnel_transport_ok", "tunnel_transport_known", "tunnel_preset_ok", "tunnel_port_problem",
                  "parse_tunnel_spec")
-        variables = "\n".join(re.findall(r"^TUNNEL_(?:REVERSE|DIRECT|L3)_TRANSPORTS=.*$|"
+        variables = "\n".join(re.findall(r"^TUNNEL_(?:REVERSE|DIRECT|L3|L3_REMOVED)_TRANSPORTS=.*$|"
                                          r"^TUNNEL_LOCAL_\w+=.*$", LOGIC, re.M))
         with open(h, "w", newline="\n", encoding="utf-8") as fh:
             fh.write("set -u\n" + variables + "\n")

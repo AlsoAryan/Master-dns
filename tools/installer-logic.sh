@@ -38,7 +38,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 # What this file is. Written to the machine once an install finishes, so the
 # next run can tell whether it is an upgrade, a re-run, or somebody about to
 # put an older version over a newer one by accident.
-VERSION="0.1.5"
+VERSION="0.1.6"
 
 # What this install did, so uninstall can undo exactly that and nothing more.
 # Without it, removal would be guesswork: whether dnsmasq was ours or already
@@ -381,9 +381,9 @@ enable_service() {
 # fetched from his own releases when asked for and checked against the hashes
 # pinned here - never copied into this project, and never a version nobody here
 # has tried.
-BACKPACK_VERSION="v1.8.5"
-BACKPACK_SHA_amd64="e80c4da9bdcece9e7a82305e572fdfde9a395a68a985fdd835c1af8ff248b395"
-BACKPACK_SHA_arm64="9d9eaa951f8bd3f7b786be94916517c4ec900af0eeaac893b89d03d9867643f4"
+BACKPACK_VERSION="v2.0.0"
+BACKPACK_SHA_amd64="6e38749a1d749cbf11eb293457ddc94142a96659350acf6047fc7ef44a6115d3"
+BACKPACK_SHA_arm64="7f709943079b257856349ddbb370cdd1b386ea7059e11584d9ae1fcab40616fe"
 BACKPACK_BIN=/usr/local/lib/smart-dns/backpack
 TUNNEL_DIR=/etc/smart-dns/tunnel
 TUNNEL_NFT=/etc/nftables.d/40-smartdns-tunnel.conf
@@ -404,13 +404,17 @@ TUNNEL_LOCAL_SPOTIFY=14070
 # Battle.net's launcher, on 1119 - the same story as Spotify's port.
 TUNNEL_LOCAL_BLIZZARD=11119
 # Which transports each direction has. A direct tunnel has four. l3 is
-# BackPack's layer-3 direct tunnel - the relay dials, as in direct, but the two
-# machines get a small network of their own and the ports ride on it - and
-# what it has are carriers rather than transports. Its spoofing carrier wants
-# addresses forged on purpose and is not offered.
+# BackPack's direct tunnel - the relay dials, as in direct, but the two machines
+# get a small network of their own and the ports ride on it - and what it has
+# are carriers rather than transports. Its spoofing carrier wants addresses
+# forged on purpose and is not offered. BackPack 2.0.0 took out its udp and
+# quic carriers: they are offered no more, but a pairing token or a saved
+# setting that still names one is understood (tunnel_transport_known), so that
+# a machine which has one can be told what to do rather than refused outright.
 TUNNEL_REVERSE_TRANSPORTS="stealth wss wssmux tcp tcpmux kcp pck quic ws wsmux xdi udp"
 TUNNEL_DIRECT_TRANSPORTS="stealth wss tcp ws"
-TUNNEL_L3_TRANSPORTS="xdi pck sni udp quic"
+TUNNEL_L3_TRANSPORTS="xdi pck sni"
+TUNNEL_L3_REMOVED_TRANSPORTS="udp quic"
 
 tunnel_transport_ok() {
     local list="$TUNNEL_REVERSE_TRANSPORTS"
@@ -420,8 +424,17 @@ tunnel_transport_ok() {
     return 1
 }
 
+# What is already written down, which may still name a carrier BackPack 2 took out.
+tunnel_transport_known() {
+    tunnel_transport_ok "$1" "$2" && return 0
+    [ "$1" = l3 ] || return 1
+    case " $TUNNEL_L3_REMOVED_TRANSPORTS " in *" $2 "*) return 0 ;; esac
+    return 1
+}
+
 # BackPack's performance presets - the admin panel's and smartdns-sync's
-# TUNNEL_PRESETS and tunnel_tuning: the same numbers, BackPack v1.8.5's own,
+# TUNNEL_PRESETS and tunnel_tuning: the same numbers, BackPack v1.8.5's own, written
+# out key by key so BackPack 2 takes them as they are,
 # and the very same lines. None picked is the tunnel as it always was.
 tunnel_preset_ok() {
     case "$3" in "") return 0 ;; esac
@@ -547,7 +560,7 @@ parse_tunnel_spec() {
     s="${s#bp-}"; d="${s##*-}"; s="${s%-*}"
     TUNNEL_PORT="${s##*-}"; TUNNEL_TRANSPORT="${s%-*}"
     case "$d" in r) TUNNEL_DIRECTION=reverse ;; d) TUNNEL_DIRECTION=direct ;; *) TUNNEL_DIRECTION=l3 ;; esac
-    tunnel_transport_ok "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" || return 1
+    tunnel_transport_known "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" || return 1
     tunnel_preset_ok "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" "$TUNNEL_PRESET" || return 1
     [ -z "$(tunnel_port_problem "$TUNNEL_PORT")" ] || return 1
     TUNNEL=backpack
@@ -680,10 +693,48 @@ PRESETS
     fi
 }
 
+# BackPack 2.0.0 took out the udp and quic carriers of the direct (l3) tunnel
+# and the old [direct] tunnel: a file that has one is refused at start. So an
+# upgrade must not put it under a tunnel that has one - this lists the tunnel
+# files on this machine, the relay's own and the panel's per-exit ones, that do,
+# and the ones whose direct PCK changed its wire (both ends must be on 2.x).
+# One "bad FILE" or "pck FILE" a line. An [l3] table with no carrier is udp.
+backpack_scan_configs() {
+    local f
+    for f in "$TUNNEL_DIR/tunnel.toml" /etc/smart-dns/relay-tunnels/*/tunnel.toml; do
+        [ -f "$f" ] || continue
+        awk -v f="$f" '
+            /^[ \t]*\[/ {
+                sec = $0; sub(/^[ \t]*\[+/, "", sec); sub(/\]+[ \t]*(#.*)?$/, "", sec)
+                in_l3 = (sec == "l3")
+                if (sec == "direct") old = 1
+                if (in_l3) { l3 = 1; carrier = "udp" }
+                next
+            }
+            in_l3 && /^[ \t]*carrier[ \t]*=/ {
+                v = $0; sub(/^[^=]*=[ \t]*"?/, "", v); sub(/".*$/, "", v); sub(/[ \t\r]+$/, "", v)
+                carrier = v
+            }
+            END {
+                if (old || (l3 && (carrier == "udp" || carrier == "quic"))) print "bad " f
+                else if (l3 && carrier == "pck") print "pck " f
+            }' "$f"
+    done
+}
+
+# Whether what this run is about to write is one of those tunnels.
+backpack_spec_removed() {
+    [ "${TUNNEL:-off}" = backpack ] || return 1
+    [ "${TUNNEL_DIRECTION:-}" = direct ] && return 0
+    [ "${TUNNEL_DIRECTION:-}" = l3 ] || return 1
+    case " $TUNNEL_L3_REMOVED_TRANSPORTS " in *" ${TUNNEL_TRANSPORT:-} "*) return 0 ;; esac
+    return 1
+}
+
 # Fetch the pinned BackPack, or take it from BACKPACK_TARBALL. Refuses anything
 # whose hash does not match. Returns non-zero, having said why, on failure.
 install_backpack() {
-    local arch sha tmp
+    local arch sha tmp scan bad
     case "$(uname -m)" in
         x86_64|amd64) arch=amd64 ;;
         aarch64|arm64) arch=arm64 ;;
@@ -693,6 +744,17 @@ install_backpack() {
     if [ -x "$BACKPACK_BIN" ] && [ "$(cat "$BACKPACK_BIN.version" 2>/dev/null)" = "$BACKPACK_VERSION $sha" ]; then
         info "BackPack $BACKPACK_VERSION already here"
         return 0
+    fi
+    scan="$(backpack_scan_configs)"
+    bad="$(printf '%s\n' "$scan" | sed -n 's/^bad //p')"
+    if [ -n "$bad" ] || backpack_spec_removed; then
+        warn "BackPack $BACKPACK_VERSION no longer has the udp and quic carriers of the direct tunnel,"
+        warn "nor the old direct tunnel, and refuses a tunnel that uses one:"
+        if [ -n "$bad" ]; then printf '%s\n' "$bad" | sed 's/^/        /' >&2
+        else warn "        this run's own: $TUNNEL_DIRECTION, $TUNNEL_TRANSPORT"; fi
+        warn "Change that tunnel to xdi, pck or sni (or the reverse direction) on both servers,"
+        warn "then run this again. Nothing is changed meanwhile."
+        return 1
     fi
     tmp="$(mktemp -d)"
     if [ -n "${BACKPACK_TARBALL:-}" ]; then
@@ -723,6 +785,10 @@ install_backpack() {
     printf '%s %s\n' "$BACKPACK_VERSION" "$sha" > "$BACKPACK_BIN.version"
     rm -rf "$tmp"
     info "BackPack $BACKPACK_VERSION installed, its hash checked"
+    if printf '%s\n' "$scan" | grep -q '^pck '; then
+        warn "a direct PCK tunnel is on this machine, and BackPack 2 changed PCK's wire: the other"
+        warn "server has to be on BackPack 2 as well - run this installer there too"
+    fi
     # A tunnel already running goes on running the old binary - the file
     # replaced under it - until it is restarted: a relay upgraded to v1.8.5
     # was still on v1.8.0 four days later, stuck the way v1.8.1 had fixed.
@@ -1765,7 +1831,7 @@ if [ "$TUNNEL" = backpack ]; then
     TUNNEL_TRANSPORT="${TUNNEL_TRANSPORT:-stealth}"
     TUNNEL_PORT="${TUNNEL_PORT:-8444}"
     case "$TUNNEL_DIRECTION" in reverse|direct|l3) ;; *) die "TUNNEL_DIRECTION must be reverse, direct or l3" ;; esac
-    tunnel_transport_ok "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" \
+    tunnel_transport_known "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" \
         || die "BackPack's $TUNNEL_DIRECTION tunnel has no transport called '$TUNNEL_TRANSPORT'"
     tunnel_preset_ok "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" "${TUNNEL_PRESET:-}" \
         || die "BackPack's $TUNNEL_DIRECTION tunnel on $TUNNEL_TRANSPORT has no preset called '$TUNNEL_PRESET'"

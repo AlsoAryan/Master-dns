@@ -38,7 +38,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 # What this file is. Written to the machine once an install finishes, so the
 # next run can tell whether it is an upgrade, a re-run, or somebody about to
 # put an older version over a newer one by accident.
-VERSION="0.1.5"
+VERSION="0.1.6"
 
 # What this install did, so uninstall can undo exactly that and nothing more.
 # Without it, removal would be guesswork: whether dnsmasq was ours or already
@@ -381,9 +381,9 @@ enable_service() {
 # fetched from his own releases when asked for and checked against the hashes
 # pinned here - never copied into this project, and never a version nobody here
 # has tried.
-BACKPACK_VERSION="v1.8.5"
-BACKPACK_SHA_amd64="e80c4da9bdcece9e7a82305e572fdfde9a395a68a985fdd835c1af8ff248b395"
-BACKPACK_SHA_arm64="9d9eaa951f8bd3f7b786be94916517c4ec900af0eeaac893b89d03d9867643f4"
+BACKPACK_VERSION="v2.0.0"
+BACKPACK_SHA_amd64="6e38749a1d749cbf11eb293457ddc94142a96659350acf6047fc7ef44a6115d3"
+BACKPACK_SHA_arm64="7f709943079b257856349ddbb370cdd1b386ea7059e11584d9ae1fcab40616fe"
 BACKPACK_BIN=/usr/local/lib/smart-dns/backpack
 TUNNEL_DIR=/etc/smart-dns/tunnel
 TUNNEL_NFT=/etc/nftables.d/40-smartdns-tunnel.conf
@@ -404,13 +404,17 @@ TUNNEL_LOCAL_SPOTIFY=14070
 # Battle.net's launcher, on 1119 - the same story as Spotify's port.
 TUNNEL_LOCAL_BLIZZARD=11119
 # Which transports each direction has. A direct tunnel has four. l3 is
-# BackPack's layer-3 direct tunnel - the relay dials, as in direct, but the two
-# machines get a small network of their own and the ports ride on it - and
-# what it has are carriers rather than transports. Its spoofing carrier wants
-# addresses forged on purpose and is not offered.
+# BackPack's direct tunnel - the relay dials, as in direct, but the two machines
+# get a small network of their own and the ports ride on it - and what it has
+# are carriers rather than transports. Its spoofing carrier wants addresses
+# forged on purpose and is not offered. BackPack 2.0.0 took out its udp and
+# quic carriers: they are offered no more, but a pairing token or a saved
+# setting that still names one is understood (tunnel_transport_known), so that
+# a machine which has one can be told what to do rather than refused outright.
 TUNNEL_REVERSE_TRANSPORTS="stealth wss wssmux tcp tcpmux kcp pck quic ws wsmux xdi udp"
 TUNNEL_DIRECT_TRANSPORTS="stealth wss tcp ws"
-TUNNEL_L3_TRANSPORTS="xdi pck sni udp quic"
+TUNNEL_L3_TRANSPORTS="xdi pck sni"
+TUNNEL_L3_REMOVED_TRANSPORTS="udp quic"
 
 tunnel_transport_ok() {
     local list="$TUNNEL_REVERSE_TRANSPORTS"
@@ -420,8 +424,17 @@ tunnel_transport_ok() {
     return 1
 }
 
+# What is already written down, which may still name a carrier BackPack 2 took out.
+tunnel_transport_known() {
+    tunnel_transport_ok "$1" "$2" && return 0
+    [ "$1" = l3 ] || return 1
+    case " $TUNNEL_L3_REMOVED_TRANSPORTS " in *" $2 "*) return 0 ;; esac
+    return 1
+}
+
 # BackPack's performance presets - the admin panel's and smartdns-sync's
-# TUNNEL_PRESETS and tunnel_tuning: the same numbers, BackPack v1.8.5's own,
+# TUNNEL_PRESETS and tunnel_tuning: the same numbers, BackPack v1.8.5's own, written
+# out key by key so BackPack 2 takes them as they are,
 # and the very same lines. None picked is the tunnel as it always was.
 tunnel_preset_ok() {
     case "$3" in "") return 0 ;; esac
@@ -547,7 +560,7 @@ parse_tunnel_spec() {
     s="${s#bp-}"; d="${s##*-}"; s="${s%-*}"
     TUNNEL_PORT="${s##*-}"; TUNNEL_TRANSPORT="${s%-*}"
     case "$d" in r) TUNNEL_DIRECTION=reverse ;; d) TUNNEL_DIRECTION=direct ;; *) TUNNEL_DIRECTION=l3 ;; esac
-    tunnel_transport_ok "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" || return 1
+    tunnel_transport_known "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" || return 1
     tunnel_preset_ok "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" "$TUNNEL_PRESET" || return 1
     [ -z "$(tunnel_port_problem "$TUNNEL_PORT")" ] || return 1
     TUNNEL=backpack
@@ -680,10 +693,48 @@ PRESETS
     fi
 }
 
+# BackPack 2.0.0 took out the udp and quic carriers of the direct (l3) tunnel
+# and the old [direct] tunnel: a file that has one is refused at start. So an
+# upgrade must not put it under a tunnel that has one - this lists the tunnel
+# files on this machine, the relay's own and the panel's per-exit ones, that do,
+# and the ones whose direct PCK changed its wire (both ends must be on 2.x).
+# One "bad FILE" or "pck FILE" a line. An [l3] table with no carrier is udp.
+backpack_scan_configs() {
+    local f
+    for f in "$TUNNEL_DIR/tunnel.toml" /etc/smart-dns/relay-tunnels/*/tunnel.toml; do
+        [ -f "$f" ] || continue
+        awk -v f="$f" '
+            /^[ \t]*\[/ {
+                sec = $0; sub(/^[ \t]*\[+/, "", sec); sub(/\]+[ \t]*(#.*)?$/, "", sec)
+                in_l3 = (sec == "l3")
+                if (sec == "direct") old = 1
+                if (in_l3) { l3 = 1; carrier = "udp" }
+                next
+            }
+            in_l3 && /^[ \t]*carrier[ \t]*=/ {
+                v = $0; sub(/^[^=]*=[ \t]*"?/, "", v); sub(/".*$/, "", v); sub(/[ \t\r]+$/, "", v)
+                carrier = v
+            }
+            END {
+                if (old || (l3 && (carrier == "udp" || carrier == "quic"))) print "bad " f
+                else if (l3 && carrier == "pck") print "pck " f
+            }' "$f"
+    done
+}
+
+# Whether what this run is about to write is one of those tunnels.
+backpack_spec_removed() {
+    [ "${TUNNEL:-off}" = backpack ] || return 1
+    [ "${TUNNEL_DIRECTION:-}" = direct ] && return 0
+    [ "${TUNNEL_DIRECTION:-}" = l3 ] || return 1
+    case " $TUNNEL_L3_REMOVED_TRANSPORTS " in *" ${TUNNEL_TRANSPORT:-} "*) return 0 ;; esac
+    return 1
+}
+
 # Fetch the pinned BackPack, or take it from BACKPACK_TARBALL. Refuses anything
 # whose hash does not match. Returns non-zero, having said why, on failure.
 install_backpack() {
-    local arch sha tmp
+    local arch sha tmp scan bad
     case "$(uname -m)" in
         x86_64|amd64) arch=amd64 ;;
         aarch64|arm64) arch=arm64 ;;
@@ -693,6 +744,17 @@ install_backpack() {
     if [ -x "$BACKPACK_BIN" ] && [ "$(cat "$BACKPACK_BIN.version" 2>/dev/null)" = "$BACKPACK_VERSION $sha" ]; then
         info "BackPack $BACKPACK_VERSION already here"
         return 0
+    fi
+    scan="$(backpack_scan_configs)"
+    bad="$(printf '%s\n' "$scan" | sed -n 's/^bad //p')"
+    if [ -n "$bad" ] || backpack_spec_removed; then
+        warn "BackPack $BACKPACK_VERSION no longer has the udp and quic carriers of the direct tunnel,"
+        warn "nor the old direct tunnel, and refuses a tunnel that uses one:"
+        if [ -n "$bad" ]; then printf '%s\n' "$bad" | sed 's/^/        /' >&2
+        else warn "        this run's own: $TUNNEL_DIRECTION, $TUNNEL_TRANSPORT"; fi
+        warn "Change that tunnel to xdi, pck or sni (or the reverse direction) on both servers,"
+        warn "then run this again. Nothing is changed meanwhile."
+        return 1
     fi
     tmp="$(mktemp -d)"
     if [ -n "${BACKPACK_TARBALL:-}" ]; then
@@ -723,6 +785,10 @@ install_backpack() {
     printf '%s %s\n' "$BACKPACK_VERSION" "$sha" > "$BACKPACK_BIN.version"
     rm -rf "$tmp"
     info "BackPack $BACKPACK_VERSION installed, its hash checked"
+    if printf '%s\n' "$scan" | grep -q '^pck '; then
+        warn "a direct PCK tunnel is on this machine, and BackPack 2 changed PCK's wire: the other"
+        warn "server has to be on BackPack 2 as well - run this installer there too"
+    fi
     # A tunnel already running goes on running the old binary - the file
     # replaced under it - until it is restarted: a relay upgraded to v1.8.5
     # was still on v1.8.0 four days later, stuck the way v1.8.1 had fixed.
@@ -1765,7 +1831,7 @@ if [ "$TUNNEL" = backpack ]; then
     TUNNEL_TRANSPORT="${TUNNEL_TRANSPORT:-stealth}"
     TUNNEL_PORT="${TUNNEL_PORT:-8444}"
     case "$TUNNEL_DIRECTION" in reverse|direct|l3) ;; *) die "TUNNEL_DIRECTION must be reverse, direct or l3" ;; esac
-    tunnel_transport_ok "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" \
+    tunnel_transport_known "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" \
         || die "BackPack's $TUNNEL_DIRECTION tunnel has no transport called '$TUNNEL_TRANSPORT'"
     tunnel_preset_ok "$TUNNEL_DIRECTION" "$TUNNEL_TRANSPORT" "${TUNNEL_PRESET:-}" \
         || die "BackPack's $TUNNEL_DIRECTION tunnel on $TUNNEL_TRANSPORT has no preset called '$TUNNEL_PRESET'"
@@ -15695,8 +15761,37 @@ exit 0
 #    "direct": ("stealth", "wss", "tcp", "ws"),
 #    # BackPack's layer-3 direct tunnel: the relay dials, and the two machines
 #    # share a small network the ports ride on. Carriers, not transports.
-#    "l3": ("xdi", "pck", "sni", "udp", "quic"),
+#    "l3": ("xdi", "pck", "sni"),
 #}
+#
+## BackPack 2.0.0 took the udp and quic carriers out of the layer-3 direct tunnel,
+## and refuses a tunnel that names one. A machine still on BackPack 1.x - the
+## installer keeps it there while it has such a tunnel - goes on having them, so a
+## tunnel it already runs is not called unreadable; one on BackPack 2 says why.
+#L3_REMOVED_IN_V2 = ("udp", "quic")
+#BACKPACK_VERSION_FILE = BACKPACK_BIN + ".version"
+#
+#
+#def backpack_major():
+#    """The installed BackPack's major version: 1 for a v1.x binary, whatever else
+#    the file says for a later one, and 2 - what the installer puts there from
+#    now on - when nothing is installed yet."""
+#    try:
+#        with open(BACKPACK_VERSION_FILE, encoding="utf-8") as fh:
+#            m = re.match(r"v?(\d+)\.", fh.read().strip())
+#        if m:
+#            return int(m.group(1))
+#    except OSError:
+#        pass
+#    return 1 if os.path.exists(BACKPACK_BIN) else 2
+#
+#
+#def transports_for(direction):
+#    """What this machine's BackPack can carry in a direction."""
+#    base = TUNNEL_TRANSPORTS.get(direction, ())
+#    if direction == "l3" and backpack_major() < 2:
+#        return base + L3_REMOVED_IN_V2
+#    return base
 #
 #
 #def l3_block(relay, node=None):
@@ -15808,7 +15903,7 @@ exit 0
 #
 #
 ## BackPack's performance presets, with its own numbers - tunnelspec/preset.go,
-## directpreset.go and l3preset.go in v1.8.5, the version installed - picked by
+## directpreset.go and l3preset.go in v1.8.5, written out as they are, so BackPack 2 reads the same numbers - picked by
 ## the admin for a tunnel and written at both of its ends. None picked is the
 ## tunnel as it always was. Which a kind of tunnel has is BackPack's too:
 ## throughput on kcp alone, none of aggressive on the direct engine, none of
@@ -15925,8 +16020,11 @@ exit 0
 #        port = int(spec.get("port"))
 #    except (TypeError, ValueError):
 #        return None
-#    if direction not in TUNNEL_TRANSPORTS or transport not in TUNNEL_TRANSPORTS[direction] \
+#    if direction not in TUNNEL_TRANSPORTS or transport not in transports_for(direction) \
 #            or not 1 <= port <= 65535:
+#        if direction == "l3" and transport in L3_REMOVED_IN_V2:
+#            log(WARN, "tunnel: BackPack 2 has no %s carrier for the direct tunnel - change it "
+#                        "to xdi, pck or sni on the exit's panel" % transport)
 #        return None
 #    preset = spec.get("preset") or ""
 #    if not preset_ok(direction, transport, preset):
@@ -23649,14 +23747,55 @@ exit 0
 #    "direct": ("stealth", "wss", "tcp", "ws"),
 #    # BackPack's layer-3 direct tunnel: the relay dials, and the two machines
 #    # share a small network the ports ride on. Carriers, not transports.
-#    "l3": ("xdi", "pck", "sni", "udp", "quic"),
+#    "l3": ("xdi", "pck", "sni"),
 #}
+#
+## BackPack 2.0.0 took the udp and quic carriers out of the layer-3 direct tunnel,
+## and refuses a tunnel that names one. They are not offered for a new tunnel; a
+## machine still on BackPack 1.x - the installer keeps it there while it has such a
+## tunnel - goes on having them, so what it already runs is not called unreadable.
+#L3_REMOVED_IN_V2 = ("udp", "quic")
+#BACKPACK_VERSION_FILE = BACKPACK_BIN + ".version"
+#
+#
+#def backpack_major():
+#    """The installed BackPack's major version: 1 for a v1.x binary, whatever else
+#    the file says for a later one, and 2 - what the installer puts there from
+#    now on - when nothing is installed yet."""
+#    try:
+#        with open(BACKPACK_VERSION_FILE, encoding="utf-8") as fh:
+#            m = re.match(r"v?(\d+)\.", fh.read().strip())
+#        if m:
+#            return int(m.group(1))
+#    except OSError:
+#        pass
+#    return 1 if os.path.exists(BACKPACK_BIN) else 2
+#
+#
+#def transports_for(direction):
+#    """What this machine's BackPack can carry in a direction."""
+#    base = TUNNEL_TRANSPORTS.get(direction, ())
+#    if direction == "l3" and backpack_major() < 2:
+#        return base + L3_REMOVED_IN_V2
+#    return base
+#
+#
+## What the layer-3 direct tunnel can carry, said whole so that each sentence is one phrase to translate.
+#L3_LIMIT_V2 = "حالت مستقیم فقط xdi، pck و sni را دارد"
+#L3_LIMIT_V1 = "حالت مستقیم فقط xdi، pck، sni، udp و quic را دارد"
 ## What a direction can carry, said when something else is picked.
 #TRANSPORT_LIMIT = {
 #    "reverse": "این ترنسپورت در حالت معکوس نیست",
 #    "direct": "مستقیم قدیمی فقط stealth، wss، tcp و ws را دارد",
-#    "l3": "حالت مستقیم فقط xdi، pck، sni، udp و quic را دارد",
 #}
+#
+#
+#def transport_limit(direction):
+#    if direction == "l3":
+#        return L3_LIMIT_V1 if backpack_major() < 2 else L3_LIMIT_V2
+#    return TRANSPORT_LIMIT[direction]
+#
+#
 ## Direct is BackPack's direct as its own menu makes it now - the layer-3 one,
 ## "l3" in the settings. The older direct engine ("direct") is not offered
 ## for a new tunnel: one that has it keeps it, shown as the old direct, until
@@ -23812,7 +23951,7 @@ exit 0
 #
 #
 ## BackPack's performance presets, with its own numbers - tunnelspec/preset.go,
-## directpreset.go and l3preset.go in v1.8.5, the version installed - picked by
+## directpreset.go and l3preset.go in v1.8.5, written out as they are, so BackPack 2 reads the same numbers - picked by
 ## the admin for a tunnel and written at both of its ends. None picked is the
 ## tunnel as it always was. Which a kind of tunnel has is BackPack's too:
 ## throughput on kcp alone, none of aggressive on the direct engine, none of
@@ -24184,7 +24323,7 @@ exit 0
 #    # transports in the list.
 #    options = "".join(
 #        "<option value='%s' data-d='%s'%s>%s — %s</option>"
-#        % (t, " ".join(d for d in TUNNEL_TRANSPORTS if t in TUNNEL_TRANSPORTS[d]),
+#        % (t, " ".join(d for d in TUNNEL_TRANSPORTS if t in transports_for(d)),
 #           " selected" if t == spec.get("transport", "stealth") else "", t,
 #           TRANSPORT_WORDS.get(t, ""))
 #        for t in TUNNEL_TRANSPORTS["reverse"] + ("sni",))
@@ -24206,8 +24345,8 @@ exit 0
 #        "BackPack‌اند و روی هر دو سر تونل نوشته می‌شوند؛ «پیش‌فرض» یعنی تونل همان‌طور که تا حالا "
 #        "بود. مستقیم throughput ندارد و در حالت معکوس throughput فقط روی kcp است. با عوض کردن "
 #        "پروفایل، تونل یک بار ری‌استارت می‌شود.</p><p class='muted'>مستقیم همان Direct منوی خود "
-#        "BackPack است: رله به سرور خارج وصل می‌شود، دو سرور یک شبکهٔ کوچک مشترک می‌گیرند، و فقط "
-#        "xdi، pck، sni، udp و quic را دارد؛ xdi درگاه باز نمی‌خواهد، فقط پینگ در دو جهت. در حالت "
+#        "BackPack است: رله به سرور خارج وصل می‌شود، دو سرور یک شبکهٔ کوچک مشترک می‌گیرند، و "
+#        "حامل‌هایش همان‌هایی است که در فهرست بالا می‌بینید؛ xdi درگاه باز نمی‌خواهد، فقط پینگ در دو جهت. در حالت "
 #        "معکوس این درگاه روی رله باز می‌شود و در حالت مستقیم روی سرور خارج؛ اگر فایروالی جلویش "
 #        "هست، بازش کنید. تا وقتی تونل چیزی رد نمی‌کند، رله مستقیم به سرور خارج "
 #        "می‌رود.</p><button class='ghost'>ذخیرهٔ تونل</button></form>%s</details>"
@@ -24409,7 +24548,7 @@ exit 0
 #        direction = spec.get("direction") or "reverse"
 #        options = "".join(
 #            "<option value='%s' data-d='%s'%s>%s</option>"
-#            % (t, " ".join(d for d in TUNNEL_TRANSPORTS if t in TUNNEL_TRANSPORTS[d]),
+#            % (t, " ".join(d for d in TUNNEL_TRANSPORTS if t in transports_for(d)),
 #               " selected" if t == spec.get("transport", "stealth") else "",
 #               html.escape(TRANSPORT_FRIENDLY.get(t, t)) + " (%s)" % t)
 #            for t in TUNNEL_TRANSPORTS["reverse"] + ("sni",))
@@ -24471,8 +24610,8 @@ exit 0
 #        return "nodes?m=!" + OLD_DIRECT_GONE
 #    if direction not in TUNNEL_TRANSPORTS:
 #        return "nodes?m=!جهت تونل را انتخاب کنید"
-#    if transport not in TUNNEL_TRANSPORTS[direction]:
-#        return "nodes?m=!" + TRANSPORT_LIMIT[direction]
+#    if transport not in transports_for(direction):
+#        return "nodes?m=!" + transport_limit(direction)
 #    try:
 #        port = int(one("port").strip())
 #    except ValueError:
@@ -26384,7 +26523,17 @@ exit 0
 # /* The title and the theme controls side by side are wider than a phone, and pushed the whole
 #    page out to the side; the controls go under the title instead. */
 # .topbar{flex-wrap:wrap;row-gap:8px}.tools{max-width:100%;gap:6px;flex-wrap:wrap;justify-content:center}}
-#@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#/* ---- 0.1.6: a lighter touch ---- */
+#body::before{will-change:transform}
+#/* The drifting backdrop, the sidebar's glow and the logo never stop; on a phone, or anything
+#   without a pointer, that is battery for nothing. They stay on a desktop. */
+#@media (max-width:999px),(hover:none){body::before,.side::before,.brand .mark,.brand .name{animation:none}}
+#button:disabled{opacity:.55;cursor:not-allowed}
+#button:not(.ghost):not(.del):not(.theme):not(.dot):not(:disabled):hover{
+# box-shadow:0 10px 22px -12px color-mix(in srgb,var(--accent) 75%,transparent)}
+#details[open]>:not(summary){animation:md-fade .25s ease both}
+#@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}
+# html{scroll-behavior:auto!important}}
 #"""
 #
 #CSS = THEME_CSS + """
@@ -33904,8 +34053,8 @@ exit 0
 #                return redirect("nodes?m=!" + OLD_DIRECT_GONE)
 #            if direction not in TUNNEL_TRANSPORTS:
 #                return redirect("nodes?m=!جهت تونل را انتخاب کنید")
-#            if transport not in TUNNEL_TRANSPORTS[direction]:
-#                return redirect("nodes?m=!" + TRANSPORT_LIMIT[direction])
+#            if transport not in transports_for(direction):
+#                return redirect("nodes?m=!" + transport_limit(direction))
 #            try:
 #                port = int(one("port").strip())
 #            except ValueError:
@@ -45914,7 +46063,6 @@ exit 0
 # "مستقیم قدیمی دیگر انتخاب نمی‌شود؛ معکوس یا مستقیم را انتخاب کنید": "The old direct is not offered any more; pick reverse or direct",
 # "مستقیم قدیمی فقط stealth، wss، tcp و ws را دارد": "The old direct has stealth, wss, tcp and ws only",
 # "مستقیم قدیمی — دیگر انتخاب نمی‌شود": "Old direct - not offered any more",
-# "مستقیم همان Direct منوی خود BackPack است: رله به سرور خارج وصل می‌شود، دو سرور یک شبکهٔ کوچک مشترک می‌گیرند، و فقط xdi، pck، sni، udp و quic را دارد؛ xdi درگاه باز نمی‌خواهد، فقط پینگ در دو جهت. در حالت معکوس این درگاه روی رله باز می‌شود و در حالت مستقیم روی سرور خارج؛ اگر فایروالی جلویش هست، بازش کنید. تا وقتی تونل چیزی رد نمی‌کند، رله مستقیم به سرور خارج می‌رود.": "Direct is BackPack's own menu's Direct: the relay dials the exit, the two servers get a small network of their own, and it has xdi, pck, sni, udp and quic only; xdi needs no port opened, only ping both ways. In reverse this port is opened on the relay, and in direct on the exit; if a firewall is in front of it, open it. While the tunnel carries nothing, the relay goes straight to the exit.",
 # "مستقیم کار می‌کند؛ فقط برای مشتری‌های اپراتوری روشن کنید که بازی رویش باز نمی‌شود — آپدیت‌های بازی هم از سرورها رد می‌شود": "works directly; only turn it on for customers of an operator the game does not open on — game updates go through the servers too",
 # "مستقیم — رله به سرور خارج وصل می‌شود، با شبکهٔ مشترک دو سرور": "Direct - the relay dials the exit, over a network of the two servers' own",
 # "مسدود": "Blocked",
@@ -47113,7 +47261,9 @@ exit 0
 # "ورود به حساب مایکروسافت (login.live.com) و بک‌اند بازی‌های مایکروسافت (playfab.com، Forza). بدون این‌ها ورود به فروشگاه و برخی بازی‌ها ممکن است از مسیر مستقیم نرود": "Microsoft account sign-in (login.live.com) and the back end of Microsoft's games (playfab.com, Forza). Without them, sign-in to the store and some games may not go the direct way",
 # "ورود و فایل‌های مشترک Office؛ Teams، OneDrive و Outlook همه از این‌ها ورود می‌کنند. ایمیل‌خوان‌های IMAP/SMTP روی پورت‌های دیگرند و همیشه مستقیم می‌مانند": "Sign-in and the Office files they share; Teams, OneDrive and Outlook all sign in through these. IMAP/SMTP mail clients are on other ports and always stay direct",
 # "پیش‌فرض خاموش، مثل پابجی موبایل: تا وقتی روی اپراتوری لازم نشده مسیرش نکنید. فقط نام‌های ۴۴۳ آمده؛ سرور بازی و صدا روی UDP یا پورت‌های دیگر است و از رله رد نمی‌شود. نام‌ها از فهرست‌های عمومی‌اند و از ایران آزمایش نشده‌اند — اگر بازی باز نشد sudo smartdns-watch را وقت ورود اجرا کنید. garena.com جداست و در گروه گارنا است": "Off by default, like PUBG Mobile: do not route it until an operator needs it. Only names on 443 are here; the game and its voice are on UDP or other ports and do not pass through the relay. The names come from public lists and have not been tested from Iran - if the game will not start, run sudo smartdns-watch while it signs in. garena.com is separate and is in the Garena group",
-# "چت و اپ": "Chat and app"
+# "چت و اپ": "Chat and app",
+# "حالت مستقیم فقط xdi، pck و sni را دارد": "Direct has only xdi, pck and sni",
+# "مستقیم همان Direct منوی خود BackPack است: رله به سرور خارج وصل می‌شود، دو سرور یک شبکهٔ کوچک مشترک می‌گیرند، و حامل‌هایش همان‌هایی است که در فهرست بالا می‌بینید؛ xdi درگاه باز نمی‌خواهد، فقط پینگ در دو جهت. در حالت معکوس این درگاه روی رله باز می‌شود و در حالت مستقیم روی سرور خارج؛ اگر فایروالی جلویش هست، بازش کنید. تا وقتی تونل چیزی رد نمی‌کند، رله مستقیم به سرور خارج می‌رود.": "Direct is BackPack's own menu's Direct: the relay dials the exit, the two servers get a small network of their own, and its carriers are the ones in the list above; xdi needs no port opened, only ping both ways. In reverse this port is opened on the relay, and in direct on the exit; if a firewall is in front of it, open it. While the tunnel carries nothing, the relay goes straight to the exit."
 #}
 #__END_I18N_EN__
 
