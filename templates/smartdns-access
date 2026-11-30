@@ -7,6 +7,8 @@
 #        smartdns-access username <name>    change the owner's username
 #        smartdns-access password [new]     set a new password
 #        smartdns-access rotate             new path and new password at once
+#        smartdns-access origins [URL...]   the public address(es) behind a reverse proxy
+#                                           (none: forget them)
 #
 # Three things stand in front of the panel and only one of them is a secret in
 # the cryptographic sense:
@@ -15,6 +17,12 @@
 #   the path    an unguessable URL - it is a secret, but it travels in every
 #               request line and lands in any proxy log along the way
 #   the password the actual authentication
+#
+# Behind a reverse proxy: a sign-in is accepted when the browser says it came
+# from the panel's own page (Sec-Fetch-Site), and for a browser too old to say
+# so, when its Origin is the Host this panel is given. If the proxy rewrites Host
+# and the browser is that old, name the public address with `origins`. Nothing
+# in X-Forwarded-* is believed - anyone who can reach the port can send it.
 #
 # So this can change all three, and the password is the one that matters. It
 # is never stored: only a salted hash goes into admin.env, which is why a
@@ -70,6 +78,21 @@ show() {
         "$B" "$N" "$(domain)" "$(get ADMIN_PORT)" "$(get ADMIN_PATH)" "$(get ADMIN_USER)"
     printf '    The password is not stored, only a hash of it. If it is lost,\n'
     printf '    set a new one:  smartdns-access password\n\n'
+}
+
+unset_key() {
+    local tmp
+    tmp="$(mktemp)"
+    grep -v "^${1}=" "$CONF" > "$tmp" 2>/dev/null || true
+    cat "$tmp" > "$CONF"
+    rm -f "$tmp"
+    chmod 600 "$CONF"
+}
+
+# https://name or https://name:port - an origin, no path. The host is lower-cased and a
+# trailing slash dropped; anything else is refused rather than guessed at.
+origin_ok() {
+    printf '%s' "$1" | grep -Eq '^https?://([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\])(:[0-9]{1,5})?/?$'
 }
 
 restart() {
@@ -163,6 +186,34 @@ password)
     printf '    password changed. Everyone signed in is signed out.\n'
     # Sessions live in the panel's memory, so restarting is what ends them -
     # which is the point of changing a password.
+    restart
+    ;;
+
+origins)
+    shift
+    if [ "$#" -eq 0 ]; then
+        cur="$(get ADMIN_TRUSTED_ORIGINS)"
+        if [ -n "$cur" ]; then
+            printf '    trusted origins: %s\n' "$cur"
+        else
+            printf '    no trusted origins set - the panel trusts its own Host only\n'
+        fi
+        exit 0
+    fi
+    if [ "$1" = none ]; then
+        unset_key ADMIN_TRUSTED_ORIGINS
+        printf '    trusted origins forgotten\n'
+        restart
+        exit 0
+    fi
+    list=""
+    for o in "$@"; do
+        origin_ok "$o" || die "'$o' is not an origin - write it as https://panel.example.com or https://panel.example.com:9443"
+        o="$(printf '%s' "${o%/}" | tr 'A-Z' 'a-z')"
+        list="${list:+$list,}$o"
+    done
+    set_key ADMIN_TRUSTED_ORIGINS "$list"
+    printf '    trusted origins: %s\n' "$list"
     restart
     ;;
 

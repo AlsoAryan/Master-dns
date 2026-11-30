@@ -75,6 +75,8 @@ LOCKOUT_SECONDS = 900
 # The database is small - a few hundred kilobytes - so this is a ceiling on
 # nonsense rather than a real limit on backups.
 MAX_UPLOAD = 64 * 1024 * 1024
+# The most of a body the panel reads and throws away to answer a POST it did not want.
+DRAIN_LIMIT = 1024 * 1024
 
 
 def systemctl(*args):
@@ -8238,15 +8240,99 @@ ADMIN_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src '
              "form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 
 
-def cross_site(origin, host):
-    """Whether a POST says it comes from a page of another site. Browsers send
-    Origin on every POST; a form on someone else's page cannot be made to send
-    this panel's. Not sent at all (a script, curl): not cross-site."""
-    if not origin:
+# ---- Is a POST from this panel's own pages? (CSRF)
+#
+# The panel's session is a cookie, so a form on another site could make a
+# signed-in operator's browser post to it. The standard defence is the one the
+# browser itself backs - the same rules as Go's http.CrossOriginProtection and
+# OWASP's "Fetch Metadata" and "Origin" checks, in this order:
+#
+#   1. Sec-Fetch-Site, which a page cannot set or change, says who started the
+#      request. same-origin (and none, a person typing) is ours; same-site and
+#      cross-site are not.
+#   2. A browser too old to send it still sends Origin on a POST: it must be
+#      this panel's own host.
+#   3. Neither header: not a browser (curl, a script), and a request with no
+#      browser has no signed-in browser to be forged from.
+#
+# Behind a reverse proxy the Host this process sees may not be the one the
+# visitor typed. Step 1 does not look at Host, so a modern browser works behind
+# any proxy as it is. Only step 2 compares it, and X-Forwarded-Host and its
+# kin are NOT believed: anyone who can reach this port can send them. A proxy
+# that rewrites Host and a browser too old for step 1 are the one case that
+# needs the operator to name the public address - ADMIN_TRUSTED_ORIGINS in
+# admin.env, set with `smartdns-access origins`.
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def origin_key(origin):
+    """(scheme, host, port) of an origin - an Origin header or a configured one -
+    with the default port filled in; None for what is not a plain origin: "null",
+    something with a path, or no host at all."""
+    try:
+        u = urllib.parse.urlsplit((origin or "").strip())
+        host, port = u.hostname, u.port
+    except ValueError:
+        return None
+    scheme = u.scheme.lower()
+    if scheme not in DEFAULT_PORTS or not host or u.path not in ("", "/") \
+            or u.query or u.fragment or u.username is not None or u.password is not None:
+        return None
+    return (scheme, host.lower().rstrip("."), port or DEFAULT_PORTS[scheme])
+
+
+def host_matches(key, host):
+    """Whether a Host header names the origin's own host and port. Browsers leave
+    the port out when it is the scheme's default, so absent means that."""
+    try:
+        u = urllib.parse.urlsplit("//" + (host or "").strip())
+        name, port = u.hostname, u.port
+    except ValueError:
         return False
-    if origin == "null":
-        return True
-    return (urllib.parse.urlparse(origin).netloc or "").lower() != (host or "").lower()
+    # A Host is a name and perhaps a port; anything else in it is not a Host.
+    if not name or u.path or u.query or u.fragment or u.username is not None or u.password is not None:
+        return False
+    return (name.lower().rstrip("."), port or DEFAULT_PORTS[key[0]]) == (key[1], key[2])
+
+
+def trusted_origins(value):
+    """The origins the operator named in ADMIN_TRUSTED_ORIGINS - comma or space
+    separated - as a set of keys, and the entries that were not origins."""
+    good, bad = set(), []
+    for item in re.split(r"[,\s]+", value or ""):
+        if not item:
+            continue
+        key = origin_key(item)
+        if key:
+            good.add(key)
+        else:
+            bad.append(item)
+    return good, bad
+
+
+def cross_site_why(origin, host, fetch_site="", trusted=()):
+    """Why a POST is refused as coming from another site - "" when it is not."""
+    key = origin_key(origin)
+    if key and key in trusted:
+        return ""
+    site = (fetch_site or "").strip().lower()
+    if site in ("same-origin", "none"):
+        return ""
+    if site:
+        return "Sec-Fetch-Site is %s" % site
+    origin = (origin or "").strip()
+    if not origin:
+        return ""
+    if key and host_matches(key, host):
+        return ""
+    return "Origin %s is not Host %s" % (origin[:80], (host or "")[:80])
+
+
+def cross_site(origin, host, fetch_site="", trusted=()):
+    """Whether a POST says it comes from a page of another site."""
+    return bool(cross_site_why(origin, host, fetch_site, trusted))
+
+
 # ------------------------------------------------------------------ logging
 # journald reads a leading <N> on a line as its syslog level. Warnings and
 # errors carry one, so `journalctl -p warning` - which is what
@@ -8557,10 +8643,15 @@ class Admin(http.server.BaseHTTPRequestHandler):
         msg = fmt % args
         if CFG.get("ADMIN_PATH"):
             msg = msg.replace(CFG["ADMIN_PATH"], "<admin>")
+        # A request that did not parse is quoted as it came, which can be a form body: no
+        # secret field's value goes into the journal, whatever the request was.
+        msg = re.sub(r"(?i)\b(\w*(?:pass|token|secret|session|salt|hash|again|confirm|code|pin)\w*)=[^&\s'\"]*",
+                     r"\1=***", msg)
         log(INFO, "admin %s from %s" % (msg, self.client_address[0]))
 
     def parse_request(self):
         self._t0 = time.monotonic()
+        self._body_read = 0
         return super().parse_request()
 
     def log_request(self, code="-", size="-"):
@@ -8598,7 +8689,10 @@ class Admin(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
+        # same-origin, not no-referrer: no other site is told where a visitor came from either way, but
+        # with no-referrer a browser sends "Origin: null" on this panel's own forms, and the
+        # sign-in cannot tell its own form from a forged one.
+        self.send_header("Referrer-Policy", "same-origin")
         # Nothing here loads from, posts to or is framed by another site. The
         # pages' own inline scripts and styles stay allowed: they are the
         # pages, and nothing a visitor types is ever put in one unescaped.
@@ -8663,8 +8757,10 @@ class Admin(http.server.BaseHTTPRequestHandler):
         # utf-8 and running it through parse_qs would be nonsense.
         if "multipart/form-data" in (self.headers.get("Content-Type") or ""):
             self.raw_body = self.rfile.read(min(length, MAX_UPLOAD))
+            self._body_read = len(self.raw_body)
             return {}
         raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        self._body_read = length
         return urllib.parse.parse_qs(raw, keep_blank_values=True)
 
     # -- backup and restore ----------------------------------------------
@@ -9133,13 +9229,61 @@ class Admin(http.server.BaseHTTPRequestHandler):
                                   % html.escape(str(e)), CFG), 500)
 
     def do_POST(self):
+        try:
+            return self.post()
+        finally:
+            self.drain_body()
+
+    def drain_body(self):
+        """Take off the connection the body of a POST the handler answered without reading.
+
+        The connection is kept alive, and what is left of a body on it is read by the server as the
+        next request: "400 Bad request syntax ('username=...&password=...')", with the form quoted
+        into the journal and the panel's Logs page. A refusal comes before the body is read - the
+        cross-site check, a wrong path - so a refused sign-in did exactly that. A body too big to
+        be worth reading is answered by closing the connection, which is how a server says it is
+        done with one."""
+        try:
+            left = int(self.headers.get("Content-Length", 0) or 0) - getattr(self, "_body_read", 0)
+        except (AttributeError, TypeError, ValueError):
+            left = 0
+        if left <= 0:
+            return
+        if left > DRAIN_LIMIT:
+            self.close_connection = True
+            return
+        was = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(5)
+            while left > 0:
+                chunk = self.rfile.read(min(left, 65536))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except (OSError, ValueError):
+            self.close_connection = True
+        finally:
+            try:
+                self.connection.settimeout(was)
+            except OSError:
+                self.close_connection = True
+        if left > 0:
+            self.close_connection = True
+
+    def post(self):
         rest = self.route()
         if rest is None:
             return self.lost()
-        if cross_site(self.headers.get("Origin", ""), self.headers.get("Host", "")) \
-                or self.headers.get("Sec-Fetch-Site", "") == "cross-site":
-            log(WARN, "admin POST %s refused from %s: it came from another site"
-                % (rest, self.client_address[0]))
+        why = cross_site_why(self.headers.get("Origin", ""), self.headers.get("Host", ""),
+                             self.headers.get("Sec-Fetch-Site", ""),
+                             trusted_origins((CFG or {}).get("ADMIN_TRUSTED_ORIGINS"))[0])
+        if why:
+            # Said in the log, with what to do about it: behind a proxy that rewrites Host this is
+            # the one message that tells the operator why a sign-in is refused.
+            log(WARN, "admin POST %s refused from %s: it came from another site (%s). Behind a "
+                      "reverse proxy, pass the visitor's Host through (proxy_set_header Host "
+                      "$http_host) or name the public address: smartdns-access origins https://..."
+                % (rest, self.client_address[0], why))
             return self.send("<meta charset='utf-8'>درخواست از سایت دیگری آمده بود و انجام نشد.", 403)
         params = self.body_params()
         if not self.session_ok():
@@ -12951,6 +13095,8 @@ def main():
     except Exception as e:
         log(ERROR, "sealing key not made: %r" % e)
 
+    for bad in trusted_origins(CFG.get("ADMIN_TRUSTED_ORIGINS"))[1]:
+        log(WARN, "ADMIN_TRUSTED_ORIGINS: '%s' is not an origin (https://name[:port]) - ignored" % bad[:80])
     port = int(CFG["ADMIN_PORT"])
     cert = CFG.get("ADMIN_CERT")
     key = CFG.get("ADMIN_KEY")
