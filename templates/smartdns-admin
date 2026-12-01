@@ -1351,15 +1351,75 @@ def busy_hours(owner=None):
     return hours
 
 
+# The same three as the panel's, which writes the table this reads: a usage key is a catalogue
+# group, and what it is called - the game it is for - is made here from games.json as it is now.
+def group_key(svc, grp):
+    """What a catalogue group is called in the usage table: "service/group". The list's
+    own name for it - never the host a customer asked for."""
+    return "%s/%s" % (svc["key"], grp.get("key") or "main")
+
+
+def usage_namer(catalogue, games, custom=()):
+    """What a key in the usage table is called, made from the lists as they are now - the
+    catalogue, games.json and the operator's own groups - so that adding a game or a group
+    renames its traffic with nothing edited by hand. Returns name(key) -> {key, label, kind}.
+
+    A group that exactly one entry of games.json needs is that game's (kind "game") or that
+    platform's ("platform"); one several need, or none, is the group itself ("group"): the
+    publisher's blizzard/main is Call of Duty's and Diablo's and Overwatch's alike, and no one
+    of them. An operator's own group is called what they called it. A key from before this
+    kept the service only, and stays the service ("service")."""
+    service = {s["key"]: s.get("label") or s["key"] for s in catalogue}
+    group = {}
+    for s in catalogue:
+        many = len(s.get("groups") or ()) > 1
+        for g in s.get("groups") or ():
+            label = g.get("label") or ""
+            group[group_key(s, g)] = ("%s — %s" % (service[s["key"]], label)
+                                      if many and label not in ("", "همه") else service[s["key"]])
+    needs = {}
+    for game in games or ():
+        for n in game.get("needs") or ():
+            needs.setdefault(n, []).append(game)
+    own = {"cg%d/main" % c["id"]: c["name"] for c in custom}
+
+    def name(key):
+        if key in SERVICE_LABELS:
+            return {"key": key, "label": SERVICE_LABELS[key], "kind": "other"}
+        if key in own:
+            return {"key": key, "label": own[key], "kind": "group"}
+        if "/" not in key:
+            return {"key": key, "label": service.get(key, key), "kind": "service"}
+        who = needs.get(key, ())
+        if len(who) == 1:
+            kind = "platform" if who[0].get("kind") == "platform" else "game"
+            return {"key": "%s:%s" % (kind, who[0]["key"]), "label": who[0].get("name") or who[0]["key"],
+                    "kind": kind}
+        return {"key": key, "label": group.get(key) or service.get(key.split("/")[0], key), "kind": "group"}
+    return name
+
+
+def fold_usage(rows, namer):
+    """[(stored key, bytes)] as the entries a person reads, biggest first: what has one name is
+    added up - a game's groups, and a service's groups with the bare service an older key
+    meant, which are all the one line a person sees."""
+    out = {}
+    # A group's key before a bare service's, so that what is added up goes by the group.
+    for key, n in sorted(rows, key=lambda r: ("/" not in r[0], r[0])):
+        nm = namer(key)
+        ident = nm["key"] if nm["kind"] in ("game", "platform") else "name:" + nm["label"]
+        entry = out.setdefault(ident, dict(nm, bytes=0))
+        entry["bytes"] += n or 0
+    return sorted(out.values(), key=lambda e: (-e["bytes"], e["label"]))
+
+
 def top_services(owner=None, limit=8):
     """What the last thirty days went to, most first: [(label, bytes)], and the
     whole of it."""
     join, first = owner_filter(owner, "s.user_id")
     since = (datetime.now(TEHRAN) - timedelta(days=29)).strftime("%Y-%m-%d")
-    label = {svc["key"]: svc.get("label") or svc["key"] for svc in catalogue_now()}
-    label.update(SERVICE_LABELS)
     rows = STORE.q("SELECT s.service, SUM(s.bytes) b FROM usage_service s" + join
-                   + " WHERE s.day >= ? GROUP BY s.service ORDER BY b DESC", first + (since,))
+                   + " WHERE s.day >= ? GROUP BY s.service", first + (since,))
     whole = sum(r["b"] or 0 for r in rows)
     # Which services a customer used is theirs to see. Added up over many it is
     # the operator's; over a few it is one customer's again.
@@ -1367,7 +1427,9 @@ def top_services(owner=None, limit=8):
                           + " WHERE s.day >= ?", first + (since,))["n"]
     if customers < SERVICE_MIN_CUSTOMERS:
         return [], whole
-    return [(label.get(r["service"], r["service"]), r["b"] or 0) for r in rows[:limit]], whole
+    named = fold_usage([(r["service"], r["b"]) for r in rows],
+                       usage_namer(catalogue_now(), GAMES, custom_groups()))
+    return [(e["label"], e["bytes"]) for e in named[:limit]], whole
 
 
 def traffic_insight_card(owner=None):
@@ -6312,8 +6374,9 @@ def http_probe(host, address=None, timeout=6.0):
     return ["ok", "HTTP %s on 80" % m.group(1), int((time.monotonic() - t0) * 1000)]
 
 
-# The names the exit forwards on port 80: its server_name there, the same.
-CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com)$")
+# The names the exit forwards on port 80: its server_name there, the same - the consoles'
+# download hosts and Call of Duty's texture CDN.
+CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)$")
 
 
 def check_host(host, address=None):

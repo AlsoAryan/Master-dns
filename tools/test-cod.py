@@ -39,7 +39,7 @@ check("the main resolver asks for it directly",
 listed = [l.strip() for l in read("domains/domains.txt").splitlines()]
 # Four HTTPS names under it answer an Iranian address with 403 and stop the game
 # at "Checking for update"; those, and nothing else under demonware.net, are routed.
-CHECK = ["objectstore-cloud-prod-rex.egcp.demonware.net", "objectstore-publishers-cod.prod.demonware.net", "rex-gvs.prod.demonware.net", "user-consent.prod.demonware.net"]
+CHECK = ["objectstore-cloud-prod-rex.egcp.demonware.net", "objectstore-publishers-cod.prod.demonware.net", "objectstore-publishers-rex.prod.demonware.net", "rex-gvs.prod.demonware.net", "user-consent.prod.demonware.net"]
 check("it is not on the shared routed list, nor any name under it - but four",
       sorted(l for l in listed if l == "demonware.net" or l.endswith(".demonware.net")) == CHECK)
 services = json.loads(read("domains/services.json"))["services"]
@@ -65,6 +65,44 @@ check("every template bypasses it, the group being locked",
 cod = next(g for s in services for g in s["groups"] if "callofduty.com" in g["domains"])
 check("while Call of Duty's sites and accounts stay routed",
       "activision.com" in cod["domains"] and "callofduty.com" in cod["domains"])
+
+print("the texture streaming (issue #35)")
+import re
+# The game fetches its on-demand skins and calling cards over plain HTTP from
+# cod-assets.cdn.callofduty.com, and a console does not follow a 301 to https: the exit's port 80 has
+# to carry that name, as it carries the consoles' download hosts - and only that zone of Activision's.
+exit_conf = read("templates/exit-nginx.conf")
+m80 = re.search(r"listen 80;\n\s*listen \[::\]:80;\n\s*server_name ~(\S+);", exit_conf)
+check("the exit's server on port 80 has a server_name for the console hosts", m80 is not None)
+nginx_re = re.compile(m80.group(1))
+check("it carries Call of Duty's texture CDN", bool(nginx_re.match("cod-assets.cdn.callofduty.com"))
+      and bool(nginx_re.match("any.other.cdn.callofduty.com")))
+check("  and the console hosts it always carried",
+      all(nginx_re.match(h) for h in ("gst.prod.dl.playstation.net", "assets1.xboxlive.com", "x.gamepass.com",
+                                       "a.playstation.com")))
+check("  and not the rest of callofduty.com, nor a name that only ends alike - the port is open to the internet",
+      not any(nginx_re.match(h) for h in (
+          "callofduty.com", "www.callofduty.com", "my.callofduty.com", "prod.cdni.callofduty.com",
+          "cdn.callofduty.com", "evilcdn.callofduty.com", "cdn.callofduty.com.evil.example",
+          "evil.example", "cod-assets.cdn.callofduty.com.evil.example", "a.callofduty.com")))
+check("the exit still refuses everyone but the relays and the tunnel on that port",
+      "include /etc/nginx/smartdns-relays.conf;" in exit_conf.split(m80.group(0))[1].split("location /")[0]
+      and "allow 127.0.0.1;" in exit_conf.split(m80.group(0))[1].split("location /")[0]
+      and "deny all;" in exit_conf.split(m80.group(0))[1].split("location /")[0])
+check("  and still falls back to the https redirect where a name does not speak HTTP",
+      "error_page 502 504 = @https_redirect;" in exit_conf.split(m80.group(0))[1].split("# Battle.net")[0])
+src_sync, src_admin = read("templates/smartdns-sync"), read("templates/smartdns-admin")
+pat = lambda src: re.search(r'^CONSOLE_HTTP = re\.compile\(r"([^"]+)"\)$', src, re.M).group(1)
+check("the diagnose in the sync and in the admin panel asks port 80 of the same names as the exit carries",
+      pat(src_sync) == pat(src_admin) == m80.group(1), (pat(src_sync), pat(src_admin), m80.group(1)))
+check("the name is routed to the exit in the first place: callofduty.com is in the list",
+      "callofduty.com" in listed)
+check("Demonware's fifth HTTPS name, which Google's edge refuses an Iranian address, is routed with the four",
+      "objectstore-publishers-rex.prod.demonware.net" in https["domains"]
+      and "objectstore-publishers-rex.prod.demonware.net" in listed and len(https["domains"]) == 5)
+check("  while the rest of demonware.net stays direct",
+      "server=/demonware.net/#" in read("common/bypass.conf").splitlines()
+      and "demonware.net" not in listed)
 
 print("smartdns bypass")
 cli = read("templates/smartdns")

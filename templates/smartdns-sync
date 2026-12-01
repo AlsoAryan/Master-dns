@@ -1380,8 +1380,9 @@ def http_probe(host, address=None, timeout=6.0):
     return ["ok", "HTTP %s on 80" % m.group(1), int((time.monotonic() - t0) * 1000)]
 
 
-# The names the exit forwards on port 80: its server_name there, the same.
-CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com)$")
+# The names the exit forwards on port 80: its server_name there, the same - the consoles'
+# download hosts and Call of Duty's texture CDN.
+CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)$")
 
 
 def check_host(host, address=None):

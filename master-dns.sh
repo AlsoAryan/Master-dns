@@ -38,7 +38,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 # What this file is. Written to the machine once an install finishes, so the
 # next run can tell whether it is an upgrade, a re-run, or somebody about to
 # put an older version over a newer one by accident.
-VERSION="0.1.7"
+VERSION="0.1.8"
 
 # What this install did, so uninstall can undo exactly that and nothing more.
 # Without it, removal would be guesswork: whether dnsmasq was ours or already
@@ -3585,13 +3585,20 @@ exit 0
 #    # Xbox it was a download that never started at all, with the console
 #    # re-resolving assets1.xboxlive.com dozens of times a minute.
 #    #
-#    # Forward these over HTTP instead of redirecting. Scoped to the console
-#    # domains deliberately: the relay's port 80 is open to the internet, and a
+#    # Call of Duty's texture streaming is the same: the game fetches its
+#    # on-demand skins and calling cards over plain HTTP from
+#    # cod-assets.cdn.callofduty.com (GET /ps5/...), and a console does not
+#    # follow a 301 to https - they stayed blank until this server carried the
+#    # name. Only the CDN's own zone (cdn.callofduty.com) is here, not the rest
+#    # of callofduty.com.
+#    #
+#    # Forward these over HTTP instead of redirecting. Scoped to these domains
+#    # deliberately: the relay's port 80 is open to the internet, and a
 #    # forward proxy that accepted any Host would be an open proxy.
 #    server {
 #        listen 80;
 #        listen [::]:80;
-#        server_name ~^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com)$;
+#        server_name ~^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)$;
 #        # The relays this exit serves, one allow line each: written by the
 #        # installer and rewritten by the admin panel when a relay is added
 #        # or taken off - so a second relay no longer means re-running the
@@ -8771,12 +8778,97 @@ exit 0
 #    return "_other"
 #
 #
+#def group_key(svc, grp):
+#    """What a catalogue group is called in the usage table: "service/group". The list's
+#    own name for it - never the host a customer asked for."""
+#    return "%s/%s" % (svc["key"], grp.get("key") or "main")
+#
+#
+#def group_index(catalogue):
+#    """Every catalogue name, mapped to its group, for turning the names a relay's
+#    connections asked for into the part of the list they belong to."""
+#    out = {}
+#    for svc in catalogue:
+#        for grp in svc.get("groups") or ():
+#            for d in grp.get("domains") or ():
+#                out[d] = group_key(svc, grp)
+#    return out
+#
+#
+#def custom_group_rows(store):
+#    """The operator's own groups: [{id, name}]."""
+#    return [{"id": r["id"], "name": r["name"]} for r in store.q("SELECT id, name FROM custom_groups")]
+#
+#
+#def custom_index(store):
+#    """The operator's own domains, each mapped to the group of their own it is in
+#    ("cg<id>/main"), or to "custom/main" for one in no group."""
+#    return {r["domain"]: "custom/main" if r["group_id"] is None else "cg%d/main" % r["group_id"]
+#            for r in store.q("SELECT domain, group_id FROM custom_domains")}
+#
+#
+#def usage_namer(catalogue, games, custom=()):
+#    """What a key in the usage table is called, made from the lists as they are now - the
+#    catalogue, games.json and the operator's own groups - so that adding a game or a group
+#    renames its traffic with nothing edited by hand. Returns name(key) -> {key, label, kind}.
+#
+#    A group that exactly one entry of games.json needs is that game's (kind "game") or that
+#    platform's ("platform"); one several need, or none, is the group itself ("group"): the
+#    publisher's blizzard/main is Call of Duty's and Diablo's and Overwatch's alike, and no one
+#    of them. An operator's own group is called what they called it. A key from before this
+#    kept the service only, and stays the service ("service")."""
+#    service = {s["key"]: s.get("label") or s["key"] for s in catalogue}
+#    group = {}
+#    for s in catalogue:
+#        many = len(s.get("groups") or ()) > 1
+#        for g in s.get("groups") or ():
+#            label = g.get("label") or ""
+#            group[group_key(s, g)] = ("%s — %s" % (service[s["key"]], label)
+#                                      if many and label not in ("", "همه") else service[s["key"]])
+#    needs = {}
+#    for game in games or ():
+#        for n in game.get("needs") or ():
+#            needs.setdefault(n, []).append(game)
+#    own = {"cg%d/main" % c["id"]: c["name"] for c in custom}
+#
+#    def name(key):
+#        if key in SERVICE_LABELS:
+#            return {"key": key, "label": SERVICE_LABELS[key], "kind": "other"}
+#        if key in own:
+#            return {"key": key, "label": own[key], "kind": "group"}
+#        if "/" not in key:
+#            return {"key": key, "label": service.get(key, key), "kind": "service"}
+#        who = needs.get(key, ())
+#        if len(who) == 1:
+#            kind = "platform" if who[0].get("kind") == "platform" else "game"
+#            return {"key": "%s:%s" % (kind, who[0]["key"]), "label": who[0].get("name") or who[0]["key"],
+#                    "kind": kind}
+#        return {"key": key, "label": group.get(key) or service.get(key.split("/")[0], key), "kind": "group"}
+#    return name
+#
+#
+#def fold_usage(rows, namer):
+#    """[(stored key, bytes)] as the entries a person reads, biggest first: what has one name is
+#    added up - a game's groups, and a service's groups with the bare service an older key
+#    meant, which are all the one line a person sees."""
+#    out = {}
+#    # A group's key before a bare service's, so that what is added up goes by the group.
+#    for key, n in sorted(rows, key=lambda r: ("/" not in r[0], r[0])):
+#        nm = namer(key)
+#        ident = nm["key"] if nm["kind"] in ("game", "platform") else "name:" + nm["label"]
+#        entry = out.setdefault(ident, dict(nm, bytes=0))
+#        entry["bytes"] += n or 0
+#    return sorted(out.values(), key=lambda e: (-e["bytes"], e["label"]))
+#
+#
 #def record_services(store, rows, catalogue):
 #    """What a relay's customers' connections asked for, since the last sync:
-#    {ip: {name: bytes}}. Turned into services here; the names go no further."""
+#    {ip: {name: bytes}}. Turned into the catalogue's groups here ("service/group"); the names go
+#    no further. What a group is called - the game it is for - is made when it is read."""
 #    if not isinstance(rows, dict) or not rows:
 #        return
-#    index = service_index(catalogue)
+#    index = group_index(catalogue)
+#    index.update(custom_index(store))
 #    day = usage_buckets()["1d"]
 #    for ip, names in list(rows.items())[:5000]:
 #        if not isinstance(names, dict):
@@ -9086,19 +9178,18 @@ exit 0
 #
 #    # Which service the traffic went to is kept thirty days, not sixty.
 #    keep = min(days, SERVICE_KEEP_DAYS)
-#    labels = {svc["key"]: svc.get("label") or svc["key"] for svc in CATALOGUE}
-#    labels.update(SERVICE_LABELS)
 #    rows = store.q("SELECT s.service, SUM(s.bytes) b FROM usage_service s"
 #                   " JOIN users u ON u.id = s.user_id WHERE s.day >= ?" + mine
-#                   + " GROUP BY s.service ORDER BY b DESC LIMIT ?",
-#                   (day_of(keep - 1),) + extra + (TRAFFIC_TOP,))
+#                   + " GROUP BY s.service", (day_of(keep - 1),) + extra)
 #    scope = store.one("SELECT COALESCE(SUM(s.bytes), 0) b, COUNT(DISTINCT s.user_id) n"
 #                      " FROM usage_service s JOIN users u ON u.id = s.user_id WHERE s.day >= ?"
 #                      + mine, (day_of(keep - 1),) + extra)
 #    whole, enough = scope["b"], scope["n"] >= SERVICE_MIN_CUSTOMERS
-#    services = [{"key": r["service"], "label": labels.get(r["service"], r["service"]),
-#                 "bytes": r["b"], "share_percent": round(100.0 * r["b"] / whole, 1) if whole else 0}
-#                for r in rows] if enough else []
+#    named = fold_usage([(r["service"], r["b"]) for r in rows],
+#                        usage_namer(CATALOGUE, GAMES, custom_group_rows(store)))[:TRAFFIC_TOP]
+#    services = [{"key": e["key"], "label": e["label"], "kind": e["kind"], "bytes": e["bytes"],
+#                 "share_percent": round(100.0 * e["bytes"] / whole, 1) if whole else 0}
+#                for e in named] if enough else []
 #    report = {"days": days, "total": total, "previous": previous, "today": today,
 #              "change_percent": round(100.0 * (now_sum - before_sum) / before_sum, 1)
 #              if before_sum else None,
@@ -9254,15 +9345,14 @@ exit 0
 #        "quota": quota, "used": used,
 #    }
 #    if with_services:
-#        label = {svc["key"]: svc.get("label") or svc["key"] for svc in catalogue}
-#        label.update(SERVICE_LABELS)
 #        cutoff = usage_buckets(now_t - timedelta(days=SERVICE_KEEP_DAYS))["1d"]
 #        out["services"] = [
-#            {"key": r["service"], "label": label.get(r["service"], r["service"]),
-#             "bytes": r["b"]}
-#            for r in store.q("SELECT service, SUM(bytes) b FROM usage_service"
-#                             " WHERE user_id = ? AND day >= ? GROUP BY service"
-#                             " ORDER BY b DESC", (uid, cutoff))]
+#            {"key": e["key"], "label": e["label"], "kind": e["kind"], "bytes": e["bytes"]}
+#            for e in fold_usage(
+#                [(r["service"], r["b"]) for r in store.q(
+#                    "SELECT service, SUM(bytes) b FROM usage_service"
+#                    " WHERE user_id = ? AND day >= ? GROUP BY service", (uid, cutoff))],
+#                usage_namer(catalogue, GAMES, custom_group_rows(store)))]
 #    return out
 #
 #
@@ -15087,8 +15177,9 @@ exit 0
 #    return ["ok", "HTTP %s on 80" % m.group(1), int((time.monotonic() - t0) * 1000)]
 #
 #
-## The names the exit forwards on port 80: its server_name there, the same.
-#CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com)$")
+## The names the exit forwards on port 80: its server_name there, the same - the consoles'
+## download hosts and Call of Duty's texture CDN.
+#CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)$")
 #
 #
 #def check_host(host, address=None):
@@ -23193,15 +23284,75 @@ exit 0
 #    return hours
 #
 #
+## The same three as the panel's, which writes the table this reads: a usage key is a catalogue
+## group, and what it is called - the game it is for - is made here from games.json as it is now.
+#def group_key(svc, grp):
+#    """What a catalogue group is called in the usage table: "service/group". The list's
+#    own name for it - never the host a customer asked for."""
+#    return "%s/%s" % (svc["key"], grp.get("key") or "main")
+#
+#
+#def usage_namer(catalogue, games, custom=()):
+#    """What a key in the usage table is called, made from the lists as they are now - the
+#    catalogue, games.json and the operator's own groups - so that adding a game or a group
+#    renames its traffic with nothing edited by hand. Returns name(key) -> {key, label, kind}.
+#
+#    A group that exactly one entry of games.json needs is that game's (kind "game") or that
+#    platform's ("platform"); one several need, or none, is the group itself ("group"): the
+#    publisher's blizzard/main is Call of Duty's and Diablo's and Overwatch's alike, and no one
+#    of them. An operator's own group is called what they called it. A key from before this
+#    kept the service only, and stays the service ("service")."""
+#    service = {s["key"]: s.get("label") or s["key"] for s in catalogue}
+#    group = {}
+#    for s in catalogue:
+#        many = len(s.get("groups") or ()) > 1
+#        for g in s.get("groups") or ():
+#            label = g.get("label") or ""
+#            group[group_key(s, g)] = ("%s — %s" % (service[s["key"]], label)
+#                                      if many and label not in ("", "همه") else service[s["key"]])
+#    needs = {}
+#    for game in games or ():
+#        for n in game.get("needs") or ():
+#            needs.setdefault(n, []).append(game)
+#    own = {"cg%d/main" % c["id"]: c["name"] for c in custom}
+#
+#    def name(key):
+#        if key in SERVICE_LABELS:
+#            return {"key": key, "label": SERVICE_LABELS[key], "kind": "other"}
+#        if key in own:
+#            return {"key": key, "label": own[key], "kind": "group"}
+#        if "/" not in key:
+#            return {"key": key, "label": service.get(key, key), "kind": "service"}
+#        who = needs.get(key, ())
+#        if len(who) == 1:
+#            kind = "platform" if who[0].get("kind") == "platform" else "game"
+#            return {"key": "%s:%s" % (kind, who[0]["key"]), "label": who[0].get("name") or who[0]["key"],
+#                    "kind": kind}
+#        return {"key": key, "label": group.get(key) or service.get(key.split("/")[0], key), "kind": "group"}
+#    return name
+#
+#
+#def fold_usage(rows, namer):
+#    """[(stored key, bytes)] as the entries a person reads, biggest first: what has one name is
+#    added up - a game's groups, and a service's groups with the bare service an older key
+#    meant, which are all the one line a person sees."""
+#    out = {}
+#    # A group's key before a bare service's, so that what is added up goes by the group.
+#    for key, n in sorted(rows, key=lambda r: ("/" not in r[0], r[0])):
+#        nm = namer(key)
+#        ident = nm["key"] if nm["kind"] in ("game", "platform") else "name:" + nm["label"]
+#        entry = out.setdefault(ident, dict(nm, bytes=0))
+#        entry["bytes"] += n or 0
+#    return sorted(out.values(), key=lambda e: (-e["bytes"], e["label"]))
+#
+#
 #def top_services(owner=None, limit=8):
 #    """What the last thirty days went to, most first: [(label, bytes)], and the
 #    whole of it."""
 #    join, first = owner_filter(owner, "s.user_id")
 #    since = (datetime.now(TEHRAN) - timedelta(days=29)).strftime("%Y-%m-%d")
-#    label = {svc["key"]: svc.get("label") or svc["key"] for svc in catalogue_now()}
-#    label.update(SERVICE_LABELS)
 #    rows = STORE.q("SELECT s.service, SUM(s.bytes) b FROM usage_service s" + join
-#                   + " WHERE s.day >= ? GROUP BY s.service ORDER BY b DESC", first + (since,))
+#                   + " WHERE s.day >= ? GROUP BY s.service", first + (since,))
 #    whole = sum(r["b"] or 0 for r in rows)
 #    # Which services a customer used is theirs to see. Added up over many it is
 #    # the operator's; over a few it is one customer's again.
@@ -23209,7 +23360,9 @@ exit 0
 #                          + " WHERE s.day >= ?", first + (since,))["n"]
 #    if customers < SERVICE_MIN_CUSTOMERS:
 #        return [], whole
-#    return [(label.get(r["service"], r["service"]), r["b"] or 0) for r in rows[:limit]], whole
+#    named = fold_usage([(r["service"], r["b"]) for r in rows],
+#                       usage_namer(catalogue_now(), GAMES, custom_groups()))
+#    return [(e["label"], e["bytes"]) for e in named[:limit]], whole
 #
 #
 #def traffic_insight_card(owner=None):
@@ -28154,8 +28307,9 @@ exit 0
 #    return ["ok", "HTTP %s on 80" % m.group(1), int((time.monotonic() - t0) * 1000)]
 #
 #
-## The names the exit forwards on port 80: its server_name there, the same.
-#CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com)$")
+## The names the exit forwards on port 80: its server_name there, the same - the consoles'
+## download hosts and Call of Duty's texture CDN.
+#CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)$")
 #
 #
 #def check_host(host, address=None):
@@ -40019,6 +40173,7 @@ exit 0
 #oaiusercontent.com
 #objectstore-cloud-prod-rex.egcp.demonware.net
 #objectstore-publishers-cod.prod.demonware.net
+#objectstore-publishers-rex.prod.demonware.net
 #office.com
 #office.net
 #office365.com
@@ -40601,10 +40756,11 @@ exit 0
 #          "key": "cod-https",
 #          "label": "Call of Duty — بررسی به‌روزرسانی",
 #          "join": true,
-#          "note": "این چهار نامِ Demonware روی ۴۴۳ هستند ولی به آی‌پی ایران ۴۰۳ می‌دهند؛ بدون آن‌ها کالاف روی «Checking for update» می‌ماند. لابی و STUN همچنان مستقیم می‌مانند",
+#          "note": "این پنج نامِ Demonware روی ۴۴۳ هستند ولی به آی‌پی ایران ۴۰۳ می‌دهند؛ بدون آن‌ها کالاف روی «Checking for update» می‌ماند. لابی و STUN همچنان مستقیم می‌مانند",
 #          "domains": [
 #            "objectstore-cloud-prod-rex.egcp.demonware.net",
 #            "objectstore-publishers-cod.prod.demonware.net",
+#            "objectstore-publishers-rex.prod.demonware.net",
 #            "rex-gvs.prod.demonware.net",
 #            "user-consent.prod.demonware.net"
 #          ]
@@ -47210,7 +47366,6 @@ exit 0
 # "گزارش رویدادها": "Event log",
 # "هنوز آماری دریافت نشده": "No stats yet",
 # "Call of Duty — بررسی به‌روزرسانی": "Call of Duty — update check",
-# "این چهار نامِ Demonware روی ۴۴۳ هستند ولی به آی‌پی ایران ۴۰۳ می‌دهند؛ بدون آن‌ها کالاف روی «Checking for update» می‌ماند. لابی و STUN همچنان مستقیم می‌مانند": "These four Demonware names are on 443 but answer an Iranian address with 403; without them Call of Duty stays on \"Checking for update\". The lobby and STUN stay direct",
 # "پیش‌فرض خاموش: روی بیشتر اپراتورها مستقیم بهتر کار می‌کند. «Server is busy» با کد restrict-area یعنی ورود (proximabeta.com روی ۸۰۸۵/۸۰۸۶) آی‌پی ایران را دیده؛ رله فقط ۸۰ و ۴۴۳ را می‌برد و با DNS نمی‌شود آن را عوض کرد": "Off by default: on most operators direct works better. \"Server is busy\" with the code restrict-area means the login (proximabeta.com on 8085/8086) saw an Iranian address; the relay carries only 80 and 443, so DNS cannot change that",
 # "ids باید فهرست عدد باشد": "ids must be a list of numbers",
 # "status یکی از active، suspended، pending، expired یا over_quota": "status must be one of active, suspended, pending, expired or over_quota",
@@ -47460,7 +47615,8 @@ exit 0
 # "پیش‌فرض خاموش، مثل پابجی موبایل: تا وقتی روی اپراتوری لازم نشده مسیرش نکنید. فقط نام‌های ۴۴۳ آمده؛ سرور بازی و صدا روی UDP یا پورت‌های دیگر است و از رله رد نمی‌شود. نام‌ها از فهرست‌های عمومی‌اند و از ایران آزمایش نشده‌اند — اگر بازی باز نشد sudo smartdns-watch را وقت ورود اجرا کنید. garena.com جداست و در گروه گارنا است": "Off by default, like PUBG Mobile: do not route it until an operator needs it. Only names on 443 are here; the game and its voice are on UDP or other ports and do not pass through the relay. The names come from public lists and have not been tested from Iran - if the game will not start, run sudo smartdns-watch while it signs in. garena.com is separate and is in the Garena group",
 # "چت و اپ": "Chat and app",
 # "حالت مستقیم فقط xdi، pck و sni را دارد": "Direct has only xdi, pck and sni",
-# "مستقیم همان Direct منوی خود BackPack است: رله به سرور خارج وصل می‌شود، دو سرور یک شبکهٔ کوچک مشترک می‌گیرند، و حامل‌هایش همان‌هایی است که در فهرست بالا می‌بینید؛ xdi درگاه باز نمی‌خواهد، فقط پینگ در دو جهت. در حالت معکوس این درگاه روی رله باز می‌شود و در حالت مستقیم روی سرور خارج؛ اگر فایروالی جلویش هست، بازش کنید. تا وقتی تونل چیزی رد نمی‌کند، رله مستقیم به سرور خارج می‌رود.": "Direct is BackPack's own menu's Direct: the relay dials the exit, the two servers get a small network of their own, and its carriers are the ones in the list above; xdi needs no port opened, only ping both ways. In reverse this port is opened on the relay, and in direct on the exit; if a firewall is in front of it, open it. While the tunnel carries nothing, the relay goes straight to the exit."
+# "مستقیم همان Direct منوی خود BackPack است: رله به سرور خارج وصل می‌شود، دو سرور یک شبکهٔ کوچک مشترک می‌گیرند، و حامل‌هایش همان‌هایی است که در فهرست بالا می‌بینید؛ xdi درگاه باز نمی‌خواهد، فقط پینگ در دو جهت. در حالت معکوس این درگاه روی رله باز می‌شود و در حالت مستقیم روی سرور خارج؛ اگر فایروالی جلویش هست، بازش کنید. تا وقتی تونل چیزی رد نمی‌کند، رله مستقیم به سرور خارج می‌رود.": "Direct is BackPack's own menu's Direct: the relay dials the exit, the two servers get a small network of their own, and its carriers are the ones in the list above; xdi needs no port opened, only ping both ways. In reverse this port is opened on the relay, and in direct on the exit; if a firewall is in front of it, open it. While the tunnel carries nothing, the relay goes straight to the exit.",
+# "این پنج نامِ Demonware روی ۴۴۳ هستند ولی به آی‌پی ایران ۴۰۳ می‌دهند؛ بدون آن‌ها کالاف روی «Checking for update» می‌ماند. لابی و STUN همچنان مستقیم می‌مانند": "These five Demonware names are on 443 but answer an Iranian address with 403; without them Call of Duty stays on \"Checking for update\". The lobby and STUN stay direct"
 #}
 #__END_I18N_EN__
 

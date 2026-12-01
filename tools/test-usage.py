@@ -109,16 +109,16 @@ panel.record_services(store, {"203.0.113.5": {"gs2.ww.prod.dl.playstation.net": 
                                               "example.org": 50, ":80": 20, "x": "bad"},
                               "198.51.100.1": {"playstation.net": 99}}, catalogue)
 svc = {r["service"]: r["bytes"] for r in store.q("SELECT * FROM usage_service")}
-check("names become services, added up per customer per day",
-      svc == {"psn": 1000, "_other": 50, "_http": 20}, repr(svc))
+check("names become the catalogue's groups (service/group), added up per customer per day",
+      svc == {"psn/main": 1000, "_other": 50, "_http": 20}, repr(svc))
 kept = json.dumps([dict(r) for r in store.q("SELECT * FROM usage_service")])
 check("no host name is kept anywhere", "playstation.net" not in kept
       and "example.org" not in kept)
 
 view = panel.usage_view(store, user(), catalogue)
 check("the customer's view has the services, biggest first, with labels",
-      [s["key"] for s in view["services"]] == ["psn", "_other", "_http"]
-      and view["services"][0]["label"] == "پلی‌استیشن")
+      [s["key"] for s in view["services"]] == ["psn/main", "_other", "_http"]
+      and view["services"][0]["label"] == "پلی‌استیشن" and view["services"][0]["kind"] == "group")
 check("and the week, the month, and when the allowance runs out",
       sum(view["week"]) == 650 + 5150 and view["runs_out_days"] is not None
       and view["runs_out_days"] > 1000)

@@ -560,6 +560,7 @@ oaistatic.com
 oaiusercontent.com
 objectstore-cloud-prod-rex.egcp.demonware.net
 objectstore-publishers-cod.prod.demonware.net
+objectstore-publishers-rex.prod.demonware.net
 office.com
 office.net
 office365.com
