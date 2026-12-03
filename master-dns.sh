@@ -38,7 +38,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 # What this file is. Written to the machine once an install finishes, so the
 # next run can tell whether it is an upgrade, a re-run, or somebody about to
 # put an older version over a newer one by accident.
-VERSION="0.1.8"
+VERSION="0.1.9"
 
 # What this install did, so uninstall can undo exactly that and nothing more.
 # Without it, removal would be guesswork: whether dnsmasq was ours or already
@@ -3455,6 +3455,35 @@ exit 0
 #server=/pop-mail.outlook.com/#
 #server=/smtp-mail.outlook.com/#
 #server=/smtp.office365.com/#
+#
+## War Thunder and War Thunder Mobile: the game's own servers are not on 443 either.
+## Gaijin lists TCP 5222 (chat), 7800-7802 and 7850-7854 (the game gates), and UDP
+## 20000-30000 for the game; a client that has logged in opens its TCP connection to
+## the gate it was given (mgate-02.warthunder.com:7853 on the PC). Routed, the name
+## resolves to a relay that listens on 80 and 443 only, and the load stops. Only these
+## names are direct - from the gaijin group; the site, the sign-in and the API
+## (gaijin.net, gaijinent.com, wtmobile.com, www.warthunder.com) stay routed. The names
+## are from public lists (Netify, the community's firewall notes): Gaijin adds gates, so
+## a new one is found with `smartdns-watch` while the game loads, and added with
+## `smartdns bypass`.
+##
+##   mgate-wtm-01 .. 03      War Thunder Mobile's gates
+##   mgate-01, mgate-02      the PC's, TCP 7853 seen
+##   mgate20am-uk .. 33am-uk gates named in Netify's list
+##   chat-lw-nl-02 .. 04     chat, TCP 5222
+##
+#server=/chat-lw-nl-02.warthunder.com/#
+#server=/chat-lw-nl-03.warthunder.com/#
+#server=/chat-lw-nl-04.warthunder.com/#
+#server=/mgate-01.warthunder.com/#
+#server=/mgate-02.warthunder.com/#
+#server=/mgate-wtm-01.warthunder.com/#
+#server=/mgate-wtm-02.warthunder.com/#
+#server=/mgate-wtm-03.warthunder.com/#
+#server=/mgate20am-uk.warthunder.com/#
+#server=/mgate21am-uk.warthunder.com/#
+#server=/mgate32am-uk.warthunder.com/#
+#server=/mgate33am-uk.warthunder.com/#
 #__END_BYPASS__
 
 #__BEGIN_NO_AAAA__
@@ -42852,6 +42881,27 @@ exit 0
 #          ]
 #        },
 #        {
+#          "key": "gaijin",
+#          "label": "Gaijin — سرورهای بازی (War Thunder و War Thunder Mobile)",
+#          "opt_in": true,
+#          "locked": true,
+#          "note": "روشن کردنش ورود و بازی War Thunder را از سرور جدا می‌کند — دروازه‌های بازی (mgate) روی پورت‌های ۷۸۰۰ تا ۷۸۵۴ و چت روی ۵۲۲۲ است و رله فقط ۸۰ و ۴۴۳ را می‌برد. سایت، ورود و API (gaijin.net، gaijinent.com، wtmobile.com) همچنان از سرور می‌رود",
+#          "domains": [
+#            "chat-lw-nl-02.warthunder.com",
+#            "chat-lw-nl-03.warthunder.com",
+#            "chat-lw-nl-04.warthunder.com",
+#            "mgate-01.warthunder.com",
+#            "mgate-02.warthunder.com",
+#            "mgate-wtm-01.warthunder.com",
+#            "mgate-wtm-02.warthunder.com",
+#            "mgate-wtm-03.warthunder.com",
+#            "mgate20am-uk.warthunder.com",
+#            "mgate21am-uk.warthunder.com",
+#            "mgate32am-uk.warthunder.com",
+#            "mgate33am-uk.warthunder.com"
+#          ]
+#        },
+#        {
 #          "key": "playstation",
 #          "label": "PlayStation — STUN و API",
 #          "opt_in": true,
@@ -44096,7 +44146,7 @@ exit 0
 #        "coop/gaijin",
 #        "steam/main"
 #      ],
-#      "note": "اگر لود می‌شود و می‌ایستد، وقت لود sudo smartdns-watch را روی رله اجرا کنید: نام‌هایی که بازی را به پورتی می‌برند که رله ندارد (مثلاً ۲۰۴۳۳ یا ۸۰۹۰) در پایان با دستور smartdns bypass فهرست می‌شوند. اگر ورود رد می‌شود و چنین نامی نیست، ببینید کدام نام Gaijin مستقیم رفته: ورود از آدرس خروجی و بازی از آدرس ایران دیده می‌شود"
+#      "note": "نام‌های سرور بازی (دروازهٔ mgate و چت) روی پورت‌های ۷۸۰۰ تا ۷۸۵۴ و ۵۲۲۲ و UDP ‏۲۰۰۰۰ تا ۳۰۰۰۰ هستند و رله فقط ۸۰ و ۴۴۳ را می‌برد؛ پس در گروه قفل‌شدهٔ Gaijin مستقیم می‌مانند. Gaijin سرور تازه هم می‌گذارد و این نام‌ها از فهرست‌های عمومی‌اند: اگر وقت لود می‌ایستد، sudo smartdns-watch را روی رله اجرا کنید و نام تازه را با smartdns bypass اضافه کنید. ورود از آدرس خروجی و بازی از آدرس ایران دیده می‌شود؛ اگر ورود رد می‌شود و چنین نامی نیست، ببینید کدام نام Gaijin مستقیم رفته"
 #    },
 #    {
 #      "key": "warthundermobile",
@@ -44106,7 +44156,7 @@ exit 0
 #      "needs": [
 #        "coop/gaijin"
 #      ],
-#      "note": "اگر لود می‌شود و می‌ایستد، وقت لود sudo smartdns-watch را روی رله اجرا کنید: نام‌هایی که بازی را به پورتی می‌برند که رله ندارد (مثلاً ۲۰۴۳۳ یا ۸۰۹۰) در پایان با دستور smartdns bypass فهرست می‌شوند. اگر ورود رد می‌شود و چنین نامی نیست، ببینید کدام نام Gaijin مستقیم رفته: ورود از آدرس خروجی و بازی از آدرس ایران دیده می‌شود"
+#      "note": "دروازه‌های بازی (mgate-wtm-01 تا 03) روی پورتی جز ۸۰ و ۴۴۳ هستند که رله نمی‌برد؛ پس در گروه قفل‌شدهٔ Gaijin مستقیم می‌مانند، و سایت، ورود و API (gaijin.net، gaijinent.com، wtmobile.com) از سرور می‌رود. نام‌ها از فهرست‌های عمومی‌اند و پورت دقیق موبایل از ایران آزمایش نشده: اگر وقت لود یا ورود می‌ایستد، sudo smartdns-watch را روی رله اجرا کنید و نام تازه را با smartdns bypass اضافه کنید"
 #    },
 #    {
 #      "key": "enlisted",
@@ -47574,7 +47624,6 @@ exit 0
 # "وضعیت سرورها فقط برای کلید خود مالک است": "The server status is only for the owner's own key",
 # "پرمصرف‌ترین سرویس‌ها:": "Heaviest services:",
 # "پرمصرف‌ها:": "Heaviest users:",
-# "اگر لود می‌شود و می‌ایستد، وقت لود sudo smartdns-watch را روی رله اجرا کنید: نام‌هایی که بازی را به پورتی می‌برند که رله ندارد (مثلاً ۲۰۴۳۳ یا ۸۰۹۰) در پایان با دستور smartdns bypass فهرست می‌شوند. اگر ورود رد می‌شود و چنین نامی نیست، ببینید کدام نام Gaijin مستقیم رفته: ورود از آدرس خروجی و بازی از آدرس ایران دیده می‌شود": "If it loads and stops, run sudo smartdns-watch on the relay while it loads: names that send the game to a port the relay does not carry (for example 20443 or 8090) are listed at the end with the smartdns bypass command. If the login is refused and there is no such name, look at which Gaijin names went direct: the login is seen from the exit's address and the game from Iran's",
 # "Rockstar (ورود GTA Online)": "Rockstar (GTA Online login)",
 # "روشن کردنش تشخیص NAT کنسول را خراب می‌کند — سرور STUN کنسول (us.np.stun.playstation.net) مستقیم می‌ماند چون رله جای سونی جواب نمی‌دهد و PS5 «NAT type: Failed» می‌گیرد": "Turning it on breaks the console's NAT test: the console's STUN server (us.np.stun.playstation.net) stays direct because the relay does not answer in Sony's place, and the PS5 would report \"NAT type: Failed\"",
 # "روشن کردنش ورود GTA Online را با خطای 0x50060190 رد می‌کند — Rockstar آی‌پی سرور خارج را روی ورود می‌بیند، در حالی که کنسول از آی‌پی ایران بازی می‌کند. خود rockstargames.com (سایت، Social Club و آپدیت) همچنان از سرور می‌رود": "Turning it on makes GTA Online's login fail with error 0x50060190: Rockstar sees the exit server's address at login while the console plays from an Iranian one. rockstargames.com itself (the site, Social Club and updates) still goes through the server",
@@ -47616,7 +47665,11 @@ exit 0
 # "چت و اپ": "Chat and app",
 # "حالت مستقیم فقط xdi، pck و sni را دارد": "Direct has only xdi, pck and sni",
 # "مستقیم همان Direct منوی خود BackPack است: رله به سرور خارج وصل می‌شود، دو سرور یک شبکهٔ کوچک مشترک می‌گیرند، و حامل‌هایش همان‌هایی است که در فهرست بالا می‌بینید؛ xdi درگاه باز نمی‌خواهد، فقط پینگ در دو جهت. در حالت معکوس این درگاه روی رله باز می‌شود و در حالت مستقیم روی سرور خارج؛ اگر فایروالی جلویش هست، بازش کنید. تا وقتی تونل چیزی رد نمی‌کند، رله مستقیم به سرور خارج می‌رود.": "Direct is BackPack's own menu's Direct: the relay dials the exit, the two servers get a small network of their own, and its carriers are the ones in the list above; xdi needs no port opened, only ping both ways. In reverse this port is opened on the relay, and in direct on the exit; if a firewall is in front of it, open it. While the tunnel carries nothing, the relay goes straight to the exit.",
-# "این پنج نامِ Demonware روی ۴۴۳ هستند ولی به آی‌پی ایران ۴۰۳ می‌دهند؛ بدون آن‌ها کالاف روی «Checking for update» می‌ماند. لابی و STUN همچنان مستقیم می‌مانند": "These five Demonware names are on 443 but answer an Iranian address with 403; without them Call of Duty stays on \"Checking for update\". The lobby and STUN stay direct"
+# "این پنج نامِ Demonware روی ۴۴۳ هستند ولی به آی‌پی ایران ۴۰۳ می‌دهند؛ بدون آن‌ها کالاف روی «Checking for update» می‌ماند. لابی و STUN همچنان مستقیم می‌مانند": "These five Demonware names are on 443 but answer an Iranian address with 403; without them Call of Duty stays on \"Checking for update\". The lobby and STUN stay direct",
+# "دروازه‌های بازی (mgate-wtm-01 تا 03) روی پورتی جز ۸۰ و ۴۴۳ هستند که رله نمی‌برد؛ پس در گروه قفل‌شدهٔ Gaijin مستقیم می‌مانند، و سایت، ورود و API (gaijin.net، gaijinent.com، wtmobile.com) از سرور می‌رود. نام‌ها از فهرست‌های عمومی‌اند و پورت دقیق موبایل از ایران آزمایش نشده: اگر وقت لود یا ورود می‌ایستد، sudo smartdns-watch را روی رله اجرا کنید و نام تازه را با smartdns bypass اضافه کنید": "The game gates (mgate-wtm-01 to 03) are on a port other than 80 and 443, which the relay does not carry; so they stay direct in Gaijin's locked group, while the site, the sign-in and the API (gaijin.net, gaijinent.com, wtmobile.com) go through the exit. The names come from public lists and the mobile game's exact port has not been tested from Iran: if it stops while loading or signing in, run sudo smartdns-watch on the relay and add the new name with smartdns bypass",
+# "نام‌های سرور بازی (دروازهٔ mgate و چت) روی پورت‌های ۷۸۰۰ تا ۷۸۵۴ و ۵۲۲۲ و UDP ‏۲۰۰۰۰ تا ۳۰۰۰۰ هستند و رله فقط ۸۰ و ۴۴۳ را می‌برد؛ پس در گروه قفل‌شدهٔ Gaijin مستقیم می‌مانند. Gaijin سرور تازه هم می‌گذارد و این نام‌ها از فهرست‌های عمومی‌اند: اگر وقت لود می‌ایستد، sudo smartdns-watch را روی رله اجرا کنید و نام تازه را با smartdns bypass اضافه کنید. ورود از آدرس خروجی و بازی از آدرس ایران دیده می‌شود؛ اگر ورود رد می‌شود و چنین نامی نیست، ببینید کدام نام Gaijin مستقیم رفته": "The game server names (the mgate gates and chat) are on ports 7800 to 7854 and 5222 and UDP 20000 to 30000, and the relay carries only 80 and 443; so they stay direct in Gaijin's locked group. Gaijin also adds new servers and these names come from public lists: if it stops while loading, run sudo smartdns-watch on the relay and add the new name with smartdns bypass. The sign-in is seen from the exit's address and the game from Iran's; if the sign-in is refused and there is no such name, see which Gaijin name went direct",
+# "Gaijin — سرورهای بازی (War Thunder و War Thunder Mobile)": "Gaijin - game servers (War Thunder and War Thunder Mobile)",
+# "روشن کردنش ورود و بازی War Thunder را از سرور جدا می‌کند — دروازه‌های بازی (mgate) روی پورت‌های ۷۸۰۰ تا ۷۸۵۴ و چت روی ۵۲۲۲ است و رله فقط ۸۰ و ۴۴۳ را می‌برد. سایت، ورود و API (gaijin.net، gaijinent.com، wtmobile.com) همچنان از سرور می‌رود": "Turning it on separates War Thunder's sign-in and game from the exit - the game gates (mgate) are on ports 7800 to 7854 and chat on 5222, and the relay carries only 80 and 443. The site, the sign-in and the API (gaijin.net, gaijinent.com, wtmobile.com) still go through the exit"
 #}
 #__END_I18N_EN__
 

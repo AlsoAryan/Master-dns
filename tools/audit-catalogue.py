@@ -52,6 +52,18 @@ MUST_BE_DIRECT = [
     ("smtp-mail.outlook.com", "Microsoft mail, SMTP 587"),
     ("imap-mail.outlook.com", "Microsoft mail, IMAP 993"),
     ("pop-mail.outlook.com", "Microsoft mail, POP 995"),
+    ("chat-lw-nl-02.warthunder.com", "War Thunder chat, TCP 5222"),
+    ("chat-lw-nl-03.warthunder.com", "War Thunder chat, TCP 5222"),
+    ("chat-lw-nl-04.warthunder.com", "War Thunder chat, TCP 5222"),
+    ("mgate-01.warthunder.com", "War Thunder game gate, TCP 7800-7854"),
+    ("mgate-02.warthunder.com", "War Thunder game gate, TCP 7800-7854"),
+    ("mgate-wtm-01.warthunder.com", "War Thunder game gate, TCP 7800-7854"),
+    ("mgate-wtm-02.warthunder.com", "War Thunder game gate, TCP 7800-7854"),
+    ("mgate-wtm-03.warthunder.com", "War Thunder game gate, TCP 7800-7854"),
+    ("mgate20am-uk.warthunder.com", "War Thunder game gate, TCP 7800-7854"),
+    ("mgate21am-uk.warthunder.com", "War Thunder game gate, TCP 7800-7854"),
+    ("mgate32am-uk.warthunder.com", "War Thunder game gate, TCP 7800-7854"),
+    ("mgate33am-uk.warthunder.com", "War Thunder game gate, TCP 7800-7854"),
 ]
 # Names that must go through the relay: plain HTTPS on 443 that answers an Iranian address 403.
 MUST_BE_ROUTED = [

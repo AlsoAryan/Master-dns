@@ -76,40 +76,46 @@ Iran server 3478 (STUN). The installer refuses those and says why.
 - **Keep games working.** Names a network chokes are carried from Iran itself; names a game needs
   direct are kept direct. See [when a game will not start](docs/troubleshooting.md).
 
-## Latest: 0.1.8
+## Latest: 0.1.9
+
+- **War Thunder and War Thunder Mobile.** All of `gaijin.net`, `gaijinent.com`, `warthunder.com` and `wtmobile.com` was routed, so the game's own servers - the gates (`mgate-*`) and chat - resolved to a relay that carries only ports 80 and 443, and the sign-in worked while the load stopped. Gaijin's list has TCP 5222 (chat), 7800-7802 and 7850-7854 (the gates) and UDP 20000-30000 for the game. Those names now resolve directly from a new locked group, `bypass/gaijin`, like EA's and Call of Duty's: Mobile's `mgate-wtm-01` to `03`, the PC's `mgate-01` and `mgate-02` (TCP 7853 seen), four more gates and the `chat-lw-nl-02` to `04` chat servers. They are exact names, never the zone: the site, the sign-in and the API stay routed. Every template bypasses them and none can tick them off. The notes of both games no longer guess at ports.
+- **Limits.** The names come from public lists (Netify, community firewall notes), and Mobile's exact port was not tested from Iran. Gaijin adds gates: while the game loads, run `sudo smartdns-watch` on the relay and add a new name with `smartdns bypass`. The sign-in is seen from the exit's address and the game from Iran's; if a sign-in is still refused and no such name is left, that is the place to look.
+- **Checking.** `tools/test-war-thunder.py`, and the audit refuses any of these names being routed.
+
+## Before: 0.1.8
 
 - **Call of Duty texture streaming (issue #35).** The game fetches its on-demand skins and calling cards over plain HTTP from `cod-assets.cdn.callofduty.com`, and the exit's port 80 answered that with a redirect to https, which a console does not follow: skins and calling cards stayed blank on PS5. The exit now carries `cdn.callofduty.com` on port 80 like the consoles' download hosts (the same names in the exit's nginx and in the sync's and the admin panel's diagnose), and only that zone, not the rest of `callofduty.com`. Demonware's `objectstore-publishers-rex.prod.demonware.net`, which Google's edge refuses an Iranian address, is now routed with the other four HTTPS names of the Call of Duty group.
 - **Game names in the usage reports (issue #34).** Usage was counted per catalogue service, and most services are a publisher's or a console's (`blizzard/main` is Call of Duty's, Diablo's and Overwatch's alike). It is now kept per catalogue group (`service/group`, the list's own name; still no host name stored), and what it is called is made when it is read from `games.json`: a group that exactly one entry needs is that game's or that platform's, any other is the group, an operator's own group is called what they called it. Adding a game renames its traffic with nothing edited by hand. The customer's page, the admin report and the admin home page use the names; each entry of the report also has a `kind` (`game`, `platform`, `group`, `service`, `other`). What was recorded before still reads, as the service. Who sees it is unchanged: a few customers' totals are still not given. Counter-Strike 2 and Dota 2, which the issue suggested, were already in `games.json`.
 - **Checking.** `tools/test-usage-games.py` and a new section of `tools/test-cod.py`; the checks were put back to failing to be sure they catch it.
 
-## Before: 0.1.7
+## Before that: 0.1.7
 
 - **Admin sign-in refused as "from another site".** The panel sent `Referrer-Policy: no-referrer`, and a browser then puts `Origin: null` on even the panel's own forms; the check read that as foreign. It is now `same-origin` (no other site still learns where a visitor came from), and the check follows the standard order: `Sec-Fetch-Site` first (a page cannot set it; `same-origin` and `none` are ours, `same-site` and `cross-site` are not), then `Origin` against `Host` for a browser too old to send it, and a request with neither is no browser and no forgery. Cross-site, sibling subdomains and a sandboxed `null` origin are still refused, and the check still runs before the session.
 - **Reverse proxy.** A current browser signs in behind any proxy, whatever Host it rewrites to. For an old browser behind a proxy that rewrites Host, either pass it through (`proxy_set_header Host $http_host;`) or name the public address: `smartdns-access origins https://panel.example.com` (`none` forgets it). `X-Forwarded-Host`, `Forwarded` and the rest are never believed.
 - **A refused POST no longer leaks its form.** The body of a POST answered before it was read stayed on the kept-alive connection and was taken for the next request: a `400 Bad request syntax ('username=...&password=...')` in the journal and on the Logs page. The body is now drained (or the connection closed if it is huge), and a malformed request quoted in the journal has secret fields masked.
 - **Checking.** `tools/test-csrf-origin.py`; each of these was checked to fail when the bug is put back.
 
-## Before that: 0.1.6
+## Earlier: 0.1.6
 
 - **BackPack 2.0.0.** It is the version the installer puts on a machine now, and so the version the admin panel uses (pinned by sha256, as before). Reverse tunnels, the suggested `stealth` one included, are unchanged on the wire and work with BackPack 1.x at the other end.
 - **What 2.0.0 took out.** The `udp` and `quic` carriers of the direct tunnel and the old `[direct]` tunnel. A machine that has one keeps the BackPack it has and is told why; the panel and the sync no longer offer them on a machine with BackPack 2, and leave an existing one alone rather than drop it. Direct PCK is a new engine with a new wire: both servers must be on BackPack 2.
 - **Panel.** The backdrop, sidebar glow and logo stop animating on phones, reduced motion now stops smooth scrolling too, disabled buttons look disabled, and opened sections fade in.
 - **Checking.** `tools/test-backpack-2.py`. The pinned hashes come from the release's published checksums as reported by another project; compare them with `sha256sum` on the archives before you publish.
 
-## Earlier: 0.1.5
+## Earlier still: 0.1.5
 
 - **Games.** Free Fire and Call of Duty: Mobile. Free Fire is off until chosen, like PUBG Mobile (its names are on 443 only; the game and its voice are not); Call of Duty: Mobile has a group of its own under Activision that joins the templates already routing Activision.
 - **AI.** Kimi, Qwen, Manus and Kling, each with its own sites, CDN and API names.
 - **Microsoft.** A *Microsoft 365* service with groups for the shared sign-in, Teams and Skype, OneDrive and SharePoint, and Outlook and Hotmail; Xbox gains its Microsoft-account sign-in and PlayFab. Microsoft's mail protocols (IMAP, POP, SMTP) are not on 443, so they stay direct in a locked group, like EA's game servers.
 - **Checking.** `tools/test-catalogue-0-1-5.py` covers all of it. The names come from public lists and were not tested from Iran: run `sudo smartdns-watch` on a relay while a game or an app signs in.
 
-## Earlier still: 0.1.4
+## Older: 0.1.4
 
 - **DNS speed.** The resolver asks every public resolver at once and takes the first answer, allows 1000 queries in flight instead of 150, keeps any answer at least a minute, and, where dnsmasq is 2.89 or newer, serves an expired answer at once while it fetches a fresh one.
 - **Packet loss.** A registered customer's address may send 800 DNS queries a second instead of 40, so a mobile operator's shared address no longer loses names; nginx asks for TCP keepalives on both sides of every stream port, so a connection a mobile NAT would forget is kept or noticed; the kernel retries thin streams (games, chat) at an even pace and probes idle connections after a minute.
 - **Checking the catalogue.** `python3 tools/audit-catalogue.py` reads the services, games and bypass rules offline and reports bad names, games that need a missing group, and names that must never be routed (EA, Demonware, PlayStation STUN, Rockstar sign-in).
 
-## Older: 0.1.3
+## Oldest: 0.1.3
 
 - **Mobile data.** Answers carry a one-minute TTL instead of zero and never exceed 1232 bytes, so a phone neither asks again for every connection nor loses fragmented replies. On Irancell, MCI (Hamrah-e Avval) and Rightel, where the address changes by itself, a customer may register three times as many new addresses a day (or a number you set).
 - **Phones.** The customer page and the admin panel no longer spill sideways on a narrow screen; the screenshot script now fails if any page is wider than a phone.

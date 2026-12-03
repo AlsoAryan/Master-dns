@@ -2349,6 +2349,27 @@
           ]
         },
         {
+          "key": "gaijin",
+          "label": "Gaijin — سرورهای بازی (War Thunder و War Thunder Mobile)",
+          "opt_in": true,
+          "locked": true,
+          "note": "روشن کردنش ورود و بازی War Thunder را از سرور جدا می‌کند — دروازه‌های بازی (mgate) روی پورت‌های ۷۸۰۰ تا ۷۸۵۴ و چت روی ۵۲۲۲ است و رله فقط ۸۰ و ۴۴۳ را می‌برد. سایت، ورود و API (gaijin.net، gaijinent.com، wtmobile.com) همچنان از سرور می‌رود",
+          "domains": [
+            "chat-lw-nl-02.warthunder.com",
+            "chat-lw-nl-03.warthunder.com",
+            "chat-lw-nl-04.warthunder.com",
+            "mgate-01.warthunder.com",
+            "mgate-02.warthunder.com",
+            "mgate-wtm-01.warthunder.com",
+            "mgate-wtm-02.warthunder.com",
+            "mgate-wtm-03.warthunder.com",
+            "mgate20am-uk.warthunder.com",
+            "mgate21am-uk.warthunder.com",
+            "mgate32am-uk.warthunder.com",
+            "mgate33am-uk.warthunder.com"
+          ]
+        },
+        {
           "key": "playstation",
           "label": "PlayStation — STUN و API",
           "opt_in": true,
