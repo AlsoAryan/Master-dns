@@ -38,7 +38,7 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 # What this file is. Written to the machine once an install finishes, so the
 # next run can tell whether it is an upgrade, a re-run, or somebody about to
 # put an older version over a newer one by accident.
-VERSION="0.1.9"
+VERSION="0.2.0"
 
 # What this install did, so uninstall can undo exactly that and nothing more.
 # Without it, removal would be guesswork: whether dnsmasq was ours or already
@@ -3621,13 +3621,20 @@ exit 0
 #    # name. Only the CDN's own zone (cdn.callofduty.com) is here, not the rest
 #    # of callofduty.com.
 #    #
+#    # The same goes for the two ways a Warzone update reaches a PC or an Xbox:
+#    # Microsoft's game delivery (dl.delivery.mp.microsoft.com and what is under
+#    # it) and Blizzard's patch CDN (level3, edge, dist, llnw and cdn.blizzard.com).
+#    # Both are fetched over plain HTTP with range requests, and the 301 to https
+#    # that used to answer them left the download on "Applying Update". Their
+#    # names only, not the rest of microsoft.com or blizzard.com.
+#    #
 #    # Forward these over HTTP instead of redirecting. Scoped to these domains
 #    # deliberately: the relay's port 80 is open to the internet, and a
 #    # forward proxy that accepted any Host would be an open proxy.
 #    server {
 #        listen 80;
 #        listen [::]:80;
-#        server_name ~^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)$;
+#        server_name ~^(.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)|(.*\.)?(dl\.delivery\.mp\.microsoft\.com|cdn\.blizzard\.com)|(level3|edge|dist|llnw)\.blizzard\.com)$;
 #        # The relays this exit serves, one allow line each: written by the
 #        # installer and rewritten by the admin panel when a relay is added
 #        # or taken off - so a second relay no longer means re-running the
@@ -15207,8 +15214,8 @@ exit 0
 #
 #
 ## The names the exit forwards on port 80: its server_name there, the same - the consoles'
-## download hosts and Call of Duty's texture CDN.
-#CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)$")
+## download hosts, Call of Duty's texture CDN, Microsoft's game delivery and Blizzard's patch CDN.
+#CONSOLE_HTTP = re.compile(r"^(.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)|(.*\.)?(dl\.delivery\.mp\.microsoft\.com|cdn\.blizzard\.com)|(level3|edge|dist|llnw)\.blizzard\.com)$")
 #
 #
 #def check_host(host, address=None):
@@ -28337,8 +28344,8 @@ exit 0
 #
 #
 ## The names the exit forwards on port 80: its server_name there, the same - the consoles'
-## download hosts and Call of Duty's texture CDN.
-#CONSOLE_HTTP = re.compile(r"^.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)$")
+## download hosts, Call of Duty's texture CDN, Microsoft's game delivery and Blizzard's patch CDN.
+#CONSOLE_HTTP = re.compile(r"^(.*\.(playstation\.(net|com)|xboxlive\.com|gamepass\.com|cdn\.callofduty\.com)|(.*\.)?(dl\.delivery\.mp\.microsoft\.com|cdn\.blizzard\.com)|(level3|edge|dist|llnw)\.blizzard\.com)$")
 #
 #
 #def check_host(host, address=None):

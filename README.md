@@ -76,19 +76,25 @@ Iran server 3478 (STUN). The installer refuses those and says why.
 - **Keep games working.** Names a network chokes are carried from Iran itself; names a game needs
   direct are kept direct. See [when a game will not start](docs/troubleshooting.md).
 
-## Latest: 0.1.9
+## Latest: 0.2.0
+
+- **Warzone stuck on "Applying Update".** An update reaches a PC or an Xbox from Microsoft's game delivery (`dl.delivery.mp.microsoft.com`) or Blizzard's patch CDN (`level3`, `edge`, `dist`, `llnw` and `cdn.blizzard.com`), over plain HTTP with range requests, and the exit answered port 80 for those names with a redirect to https, which these downloaders do not follow. The exit now forwards those names on port 80, as it does for the consoles' hosts and Call of Duty's texture CDN, and only those names: the sync's and the admin panel's diagnose ask the same set. Nothing else of `microsoft.com` or `blizzard.com` is carried on 80.
+- **Limits.** This follows how those downloaders work and was not reproduced from Iran. If a game still stops on "Applying Update", run `sudo smartdns-watch` on the relay while it applies and send the last name it asked.
+- **War Thunder.** Looked at, no change: its game names and ports are the 0.1.9 ones. If loading is slow, `sudo smartdns-watch` lists the names that sent the game to a port the relay does not carry, each with its `smartdns bypass` command.
+
+## Before: 0.1.9
 
 - **War Thunder and War Thunder Mobile.** All of `gaijin.net`, `gaijinent.com`, `warthunder.com` and `wtmobile.com` was routed, so the game's own servers - the gates (`mgate-*`) and chat - resolved to a relay that carries only ports 80 and 443, and the sign-in worked while the load stopped. Gaijin's list has TCP 5222 (chat), 7800-7802 and 7850-7854 (the gates) and UDP 20000-30000 for the game. Those names now resolve directly from a new locked group, `bypass/gaijin`, like EA's and Call of Duty's: Mobile's `mgate-wtm-01` to `03`, the PC's `mgate-01` and `mgate-02` (TCP 7853 seen), four more gates and the `chat-lw-nl-02` to `04` chat servers. They are exact names, never the zone: the site, the sign-in and the API stay routed. Every template bypasses them and none can tick them off. The notes of both games no longer guess at ports.
 - **Limits.** The names come from public lists (Netify, community firewall notes), and Mobile's exact port was not tested from Iran. Gaijin adds gates: while the game loads, run `sudo smartdns-watch` on the relay and add a new name with `smartdns bypass`. The sign-in is seen from the exit's address and the game from Iran's; if a sign-in is still refused and no such name is left, that is the place to look.
 - **Checking.** `tools/test-war-thunder.py`, and the audit refuses any of these names being routed.
 
-## Before: 0.1.8
+## Before that: 0.1.8
 
 - **Call of Duty texture streaming (issue #35).** The game fetches its on-demand skins and calling cards over plain HTTP from `cod-assets.cdn.callofduty.com`, and the exit's port 80 answered that with a redirect to https, which a console does not follow: skins and calling cards stayed blank on PS5. The exit now carries `cdn.callofduty.com` on port 80 like the consoles' download hosts (the same names in the exit's nginx and in the sync's and the admin panel's diagnose), and only that zone, not the rest of `callofduty.com`. Demonware's `objectstore-publishers-rex.prod.demonware.net`, which Google's edge refuses an Iranian address, is now routed with the other four HTTPS names of the Call of Duty group.
 - **Game names in the usage reports (issue #34).** Usage was counted per catalogue service, and most services are a publisher's or a console's (`blizzard/main` is Call of Duty's, Diablo's and Overwatch's alike). It is now kept per catalogue group (`service/group`, the list's own name; still no host name stored), and what it is called is made when it is read from `games.json`: a group that exactly one entry needs is that game's or that platform's, any other is the group, an operator's own group is called what they called it. Adding a game renames its traffic with nothing edited by hand. The customer's page, the admin report and the admin home page use the names; each entry of the report also has a `kind` (`game`, `platform`, `group`, `service`, `other`). What was recorded before still reads, as the service. Who sees it is unchanged: a few customers' totals are still not given. Counter-Strike 2 and Dota 2, which the issue suggested, were already in `games.json`.
 - **Checking.** `tools/test-usage-games.py` and a new section of `tools/test-cod.py`; the checks were put back to failing to be sure they catch it.
 
-## Before that: 0.1.7
+## Earlier: 0.1.7
 
 - **Admin sign-in refused as "from another site".** The panel sent `Referrer-Policy: no-referrer`, and a browser then puts `Origin: null` on even the panel's own forms; the check read that as foreign. It is now `same-origin` (no other site still learns where a visitor came from), and the check follows the standard order: `Sec-Fetch-Site` first (a page cannot set it; `same-origin` and `none` are ours, `same-site` and `cross-site` are not), then `Origin` against `Host` for a browser too old to send it, and a request with neither is no browser and no forgery. Cross-site, sibling subdomains and a sandboxed `null` origin are still refused, and the check still runs before the session.
 - **Reverse proxy.** A current browser signs in behind any proxy, whatever Host it rewrites to. For an old browser behind a proxy that rewrites Host, either pass it through (`proxy_set_header Host $http_host;`) or name the public address: `smartdns-access origins https://panel.example.com` (`none` forgets it). `X-Forwarded-Host`, `Forwarded` and the rest are never believed.
